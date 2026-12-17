@@ -1,0 +1,19 @@
+// Card illustrations, drawn in SVG so there are no image files to load.
+window.VS_ART = {
+  words: (() => {
+    const rows = [['D', 'U', 'S', 'K', 'Y', 'ggyxx'], ['D', 'U', 'N', 'E', 'S', 'ggxyg'], ['D', 'U', 'E', 'L', 'S', 'ggggg']], c = { g: '#1fbf8a', y: '#f2a33a', x: '#383b54' };
+    let o = '';
+    rows.forEach((r, y) => { for (let x = 0; x < 5; x++) o += `<rect x="${67 + x * 38}" y="${14 + y * 38}" width="33" height="33" rx="7" fill="${c[r[5][x]]}"/><text x="${83.5 + x * 38}" y="${37 + y * 38}" text-anchor="middle" font-size="18" font-weight="800" fill="#fff">${r[x]}</text>`; });
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
+  })(),
+  mancala: (() => {
+    const col = ['#8f82ff', '#ff6f9c', '#35d6a0', '#ffc05c', '#5cc4ff'], n = [3, 4, 1, 5, 2, 4, 5, 2, 4, 3, 5, 1];
+    let o = '', k = 0;
+    const dots = (cx, cy, m, r) => { for (let i = 0; i < m; i++) { const a = i * 2.4, d = r * Math.sqrt((i + .5) / Math.max(m, 3)); o += `<circle cx="${(cx + Math.cos(a) * d).toFixed(1)}" cy="${(cy + Math.sin(a) * d).toFixed(1)}" r="4" fill="${col[k++ % 5]}"/>`; } };
+    o += '<rect x="16" y="20" width="288" height="104" rx="30" fill="#5d3929"/><rect x="16" y="16" width="288" height="102" rx="30" fill="#80523c"/>';
+    o += '<rect x="26" y="31" width="32" height="72" rx="16" fill="#3a2119"/><rect x="262" y="31" width="32" height="72" rx="16" fill="#3a2119"/>';
+    dots(42, 67, 6, 13); dots(278, 67, 9, 15);
+    for (let i = 0; i < 12; i++) { const x = 82 + (i % 6) * 31.2, y = i < 6 ? 46 : 88; o += `<circle cx="${x}" cy="${y}" r="13.5" fill="#3a2119"/>`; dots(x, y, n[i], 8); }
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
+  })(),
+};

@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Versus · head-to-head games</title>
+<meta name="description" content="Small games for two, played live with a link. One name, one running score across all of them.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%237c6cff'/%3E%3Cpath d='M8 9l8 14 8-14' fill='none' stroke='%23fff' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="shared/base.css">
+<link rel="stylesheet" href="shared/pages.css">
+</head>
+<body>
+<header>
+  <a class="mark" href="./"><span>VERSUS</span></a>
+  <span class="grow"></span>
+  <a class="chip" href="stats/">Stats</a>
+  <button id="gear" class="icon"></button>
+</header>
+<main class="page">
+  <section class="intro">
+    <div>
+      <h1 id="hello">Pick a game, send a link, keep score.</h1>
+      <p id="sub" class="tag"></p>
+    </div>
+    <form id="nameForm" class="nameform" hidden>
+      <input id="nameIn" maxlength="16" autocomplete="nickname" placeholder="Your name" spellcheck="false" aria-label="Your name">
+      <button class="btn primary">Save</button>
+    </form>
+    <form id="codeForm" class="nameform">
+      <input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+      <button class="btn">Join room</button>
+    </form>
+  </section>
+  <section id="openWrap" hidden><h2>Pick up where you left off</h2><div id="open"></div></section>
+  <section><h2>Games</h2><div id="games"></div></section>
+</main>
+<script src="shared/games.js"></script>
+<script src="shared/art.js"></script>
+<script src="shared/core.js"></script>
+<script src="library.js"></script>
+</body>
+</html>

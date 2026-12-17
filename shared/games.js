@@ -1,0 +1,6 @@
+// The catalog. To add a game: give it a folder, an entry here, a card illustration in shared/art.js,
+// and (for turn-based games) a branch in the wv_b_* dispatch functions in db/boards.sql.
+window.VS_GAMES = [
+  { id: 'words', name: 'Word Versus', path: 'words/', blurb: 'Same secret word, guess for guess. Fewest tries takes the round.', meta: ['2–8 players', 'Live'] },
+  { id: 'mancala', name: 'Mancala', path: 'mancala/', blurb: 'Scoop, sow and steal. Finish with more stones than your rival.', meta: ['2 players', 'Live or come back later'] },
+];
