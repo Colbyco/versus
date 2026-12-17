@@ -216,11 +216,78 @@ end $$;
 -- What one seat may see of a match. Tilework hides the bag and the rival's tiles until the match is over.
 create or replace function public.wv_b_view(p_game text, p_state jsonb, p_seat int, p_finished boolean)
 returns jsonb language sql immutable set search_path to 'public' as $$
-  select case when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
+  select case when p_game = 'checkers' then p_state - 'seen' when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
     'bag', length(p_state->>'bag'), 'held', jsonb_build_array(length(p_state->'racks'->>0), length(p_state->'racks'->>1)),
     'rack', case when p_seat is not null then p_state->'racks'->>p_seat end,
     'racks', case when p_finished then p_state->'racks' end) end
 $$;
+
+-- ---------- rules: Checkers (American) ----------
+-- Board: 64 characters row by row from seat 0's side, '.' empty, a/b pieces of seat 0/1, A/B kings. A move is the squares visited: [from, to, ...].
+-- wv_checkers_can: 2 if the seat (or just its piece on p_only) can jump, 1 if it can only step, 0 if stuck.
+create or replace function public.wv_checkers_can(b text, p_seat int, p_only int default null)
+returns int language plpgsql immutable set search_path to 'public' as $$
+declare own text := case p_seat when 0 then 'a' else 'b' end; p text; q text; c int; dr int; dc int; r int; k int; best int := 0;
+begin
+  for c in 0..63 loop
+    p := substr(b, c + 1, 1);
+    continue when lower(p) <> own or (p_only is not null and c <> p_only);
+    foreach dr in array array[-1, 1] loop
+      continue when (p = 'a' and dr = -1) or (p = 'b' and dr = 1);
+      foreach dc in array array[-1, 1] loop
+        r := c / 8 + dr; k := c % 8 + dc;
+        continue when r not between 0 and 7 or k not between 0 and 7;
+        q := substr(b, r * 8 + k + 1, 1);
+        if q = '.' then best := 1;
+        elsif lower(q) <> own and r + dr between 0 and 7 and k + dc between 0 and 7 and substr(b, (r + dr) * 8 + k + dc + 1, 1) = '.' then return 2;
+        end if;
+      end loop;
+    end loop;
+  end loop;
+  return best;
+end $$;
+
+create or replace function public.wv_checkers_apply(p_state jsonb, p_seat int, p_move jsonb)
+returns jsonb language plpgsql immutable set search_path to 'public' as $$
+declare b text := p_state->>'board'; own text := case p_seat when 0 then 'a' else 'b' end; foe text := case p_seat when 0 then 'b' else 'a' end;
+  path int[]; n int; i int; f int; t int; dr int; dc int; mid int; p text; man boolean; can int; taken int := 0; crowned boolean := false;
+  idle int := (p_state->>'idle')::int; seen jsonb := p_state->'seen'; cnt int; kings int[]; best int[]; won int[] := array[0, 0]; why text;
+begin
+  if jsonb_typeof(p_move) is distinct from 'array' or p_move::text !~ '^\[\d{1,2}(, ?\d{1,2}){1,12}\]$' then raise exception 'bad move'; end if;
+  select array_agg(v::int order by o) into path from jsonb_array_elements_text(p_move) with ordinality x(v, o);
+  select array_agg(v::int order by o) into kings from jsonb_array_elements_text(p_state->'kings') with ordinality x(v, o);
+  select array_agg(v::int order by o) into best from jsonb_array_elements_text(p_state->'best') with ordinality x(v, o);
+  n := cardinality(path);
+  if 63 < any(path) then raise exception 'bad move'; end if;
+  p := substr(b, path[1] + 1, 1); man := p = own;
+  if lower(p) <> own then raise exception 'bad move'; end if;
+  can := wv_checkers_can(b, p_seat);
+  for i in 2..n loop
+    f := path[i - 1]; t := path[i]; dr := t / 8 - f / 8; dc := t % 8 - f % 8;
+    if crowned or substr(b, t + 1, 1) <> '.' or (p = 'a' and dr < 0) or (p = 'b' and dr > 0) then raise exception 'bad move'; end if;
+    if abs(dr) = 1 and abs(dc) = 1 and n = 2 then
+      if can = 2 then raise exception 'You have to jump'; end if;
+    elsif abs(dr) = 2 and abs(dc) = 2 then
+      mid := (f + t) / 2;
+      if lower(substr(b, mid + 1, 1)) <> foe then raise exception 'bad move'; end if;
+      b := overlay(b placing '.' from mid + 1 for 1); taken := taken + 1;
+    else raise exception 'bad move';
+    end if;
+    if p = own and t / 8 = (1 - p_seat) * 7 then p := upper(p); crowned := true; kings[p_seat + 1] := kings[p_seat + 1] + 1; end if;
+    b := overlay(overlay(b placing '.' from f + 1 for 1) placing p from t + 1 for 1);
+  end loop;
+  if taken > 0 and not crowned and wv_checkers_can(b, p_seat, t) = 2 then raise exception 'Keep jumping'; end if;
+  best[p_seat + 1] := greatest(best[p_seat + 1], taken);
+  if taken > 0 or man then idle := 0; seen := '{}'::jsonb; else idle := idle + 1; end if;
+  cnt := coalesce((seen->>(b || p_seat))::int, 0) + 1; seen := seen || jsonb_build_object(b || p_seat, cnt);
+  if wv_checkers_can(b, 1 - p_seat) = 0 then
+    won[p_seat + 1] := 1; why := case when strpos(lower(b), foe) = 0 then 'cleared' else 'blocked' end;
+  elsif cnt >= 3 then why := 'repeat';
+  elsif idle >= 80 then why := 'idle';
+  end if;
+  return jsonb_build_object('turn', 1 - p_seat, 'over', why is not null, 'state', jsonb_build_object('board', b, 'won', to_jsonb(won),
+    'kings', to_jsonb(kings), 'best', to_jsonb(best), 'idle', idle, 'seen', seen, 'why', why));
+end $$;
 
 -- ---------- per-game dispatch: add a branch here for each new game ----------
 create or replace function public.wv_b_init(p_game text)
@@ -230,6 +297,9 @@ begin
     return '{"board":[4,4,4,4,4,4,0,4,4,4,4,4,4,0],"cap":[0,0],"extra":[0,0]}'::jsonb;
   elsif p_game = 'four' then
     return jsonb_build_object('board', to_jsonb(array_fill(-1, array[42])), 'won', '[0,0]'::jsonb, 'line', '[]'::jsonb, 'dir', null);
+  elsif p_game = 'checkers' then
+    return jsonb_build_object('board', 'a.a.a.a..a.a.a.aa.a.a.a..................b.b.b.bb.b.b.b..b.b.b.b', 'won', '[0,0]'::jsonb, 'kings', '[0,0]'::jsonb,
+      'best', '[0,0]'::jsonb, 'idle', 0, 'seen', '{}'::jsonb, 'why', null);
   elsif p_game = 'tiles' then return wv_tiles_init();
   end if;
   raise exception 'unknown game';
@@ -237,6 +307,7 @@ end $$;
 create or replace function public.wv_b_apply(p_game text, p_state jsonb, p_seat int, p_move jsonb)
 returns jsonb language plpgsql volatile set search_path to 'public' as $$
 begin
+  if p_game = 'checkers' then return wv_checkers_apply(p_state, p_seat, p_move); end if;
   if p_game = 'tiles' then return wv_tiles_apply(p_state, p_seat, p_move); end if;
   if p_game in ('mancala', 'four') then
     if jsonb_typeof(p_move) is distinct from 'number' or p_move::text !~ '^\d{1,2}$' then raise exception 'bad move'; end if;
@@ -249,6 +320,7 @@ create or replace function public.wv_b_scores(p_game text, p_state jsonb)
 returns int[] language sql immutable set search_path to 'public' as $$
   select case p_game
     when 'mancala' then array[(p_state#>>'{board,6}')::int, (p_state#>>'{board,13}')::int]
+    when 'checkers' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
     when 'four' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
     when 'tiles' then array[(p_state#>>'{scores,0}')::int, (p_state#>>'{scores,1}')::int]
     else array[0,0] end
@@ -259,6 +331,9 @@ returns jsonb language sql immutable set search_path to 'public' as $$
     when 'mancala' then jsonb_build_object('cap', p_state->'cap'->p_seat, 'extra', p_state->'extra'->p_seat)
     when 'four' then jsonb_build_object('dir', p_state->'dir',
       'discs', (select count(*) from jsonb_array_elements_text(p_state->'board') x where x = p_seat::text))
+    when 'checkers' then jsonb_build_object('why', p_state->'why', 'kings', p_state->'kings'->p_seat, 'jump', p_state->'best'->p_seat,
+      'left', length(regexp_replace(lower(p_state->>'board'), case p_seat when 0 then '[^a]' else '[^b]' end, '', 'g')),
+      'taken', 12 - length(regexp_replace(lower(p_state->>'board'), case p_seat when 0 then '[^b]' else '[^a]' end, '', 'g')))
     when 'tiles' then jsonb_build_object('best', p_state->'best'->p_seat, 'sweeps', p_state->'sweeps'->p_seat)
     else '{}'::jsonb end
 $$;
@@ -296,6 +371,9 @@ returns jsonb language sql stable security definer set search_path to 'public' a
       'h', count(*) filter (where outcome = 'w' and detail->>'dir' = 'h'),
       'v', count(*) filter (where outcome = 'w' and detail->>'dir' = 'v'),
       'd', count(*) filter (where outcome = 'w' and detail->>'dir' = 'd'))
+    when 'checkers' then jsonb_build_object(
+      'left', max((detail->>'left')::int) filter (where outcome = 'w' and detail->>'ended' = 'played'),
+      'jump', max((detail->>'jump')::int), 'taken', coalesce(sum((detail->>'taken')::int), 0), 'kings', coalesce(sum((detail->>'kings')::int), 0))
     when 'tiles' then jsonb_build_object(
       'avg', round(avg(score) filter (where detail->>'ended' = 'played')),
       'high', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
@@ -471,6 +549,7 @@ begin
     'mancala', wv_b_totals(pid, 'mancala'),
     'four', wv_b_totals(pid, 'four'),
     'tiles', wv_b_totals(pid, 'tiles'),
+    'checkers', wv_b_totals(pid, 'checkers'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,
@@ -487,7 +566,8 @@ begin
 end $$;
 
 -- Only the public API is callable from the browser.
-revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_shuffle(text), public.wv_tiles_init(),
+revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_checkers_can(text,int,int), public.wv_checkers_apply(jsonb,int,jsonb),
+  public.wv_shuffle(text), public.wv_tiles_init(),
   public.wv_tiles_apply(jsonb,int,jsonb), public.wv_b_view(text,jsonb,int,boolean), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;

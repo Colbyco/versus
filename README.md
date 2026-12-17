@@ -11,6 +11,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `mancala/` | Mancala (Kalah rules, six pits, four stones) |
 | `four/` | Four in a Row, seven columns by six rows |
 | `tiles/` | Tilework, a crossword tile game on a 13 by 13 board |
+| `checkers/` | Checkers, American rules with mandatory jumps |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
 | `db/` | Database tables and functions (`words.sql`, then `boards.sql`) |

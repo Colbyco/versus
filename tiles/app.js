@@ -182,21 +182,11 @@ async function show(s, i) {
 }
 // Played tiles slide off the board and tumble away, then a new hand is dealt.
 async function clear(s) {
-  const all = [], start = performance.now(); let last = start;
+  const all = [], w = cells[0].offsetWidth;
   swapping = null; recall(); hand.forEach(t => t.el.remove()); hand = [];
-  cells.forEach((c, i) => c.querySelectorAll('.tile').forEach(t => { const r = t.getBoundingClientRect(); all.push({ t, w: r.width, x: r.left, y: r.top, vx: (Math.random() - .5) * 420, vy: -120 - Math.random() * 320, a: 0, va: (Math.random() - .5) * 500, wait: (i % N + Math.floor(i / N)) * 14 }); }));
-  all.forEach(o => { const z = o.t.style; z.setProperty('--s', o.w + 2 + 'px'); z.setProperty('--k', o.t.classList.contains('s0') ? '#6d5cff' : '#ff9a3d'); o.t.classList.remove('last'); z.transform = `translate(${o.x}px,${o.y}px)`; m.fx.append(o.t); });
+  cells.forEach((c, i) => c.querySelectorAll('.tile').forEach(e => all.push({ el: e, wait: (i % N + Math.floor(i / N)) * 14 })));
+  m.tumble(all, e => { e.style.setProperty('--s', w + 'px'); e.style.setProperty('--k', e.classList.contains('s0') ? '#6d5cff' : '#ff9a3d'); e.classList.remove('last'); });
   board = T.start(); pts = [0, 0]; cells.forEach((_, c) => label(c));
-  requestAnimationFrame(function step(now) {
-    const dt = Math.min(.034, Math.max(0, now - last) / 1000); last = now; let alive = false;
-    for (const o of all) {
-      if (o.done) continue;
-      alive = true; if (now - start < o.wait) continue;
-      o.vy += 2100 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.a += o.va * dt; o.t.style.transform = `translate(${o.x}px,${o.y}px) rotate(${o.a}deg)`;
-      if (o.y > innerHeight + 60 || now - start > 4000) { o.t.remove(); o.done = true; }
-    }
-    if (alive) requestAnimationFrame(step);
-  });
   await m.wait(all.length ? 800 : 0);
   const now = m.state; if (m.playing() && now.match === s.match && !now.moves.length) { syncHand(now.state.rack, true); await m.wait(500); }
 }

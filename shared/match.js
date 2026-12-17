@@ -1,7 +1,7 @@
 // Everything a two-player, turn-based game page needs apart from its board: the start screen, joining and
 // watching, turns, nudges, rematches, resigning and the record panels. A game calls VSMatch({...}) with:
 //   id, word, tag, rules      catalog id, logo word, one-line pitch, how-to-play lines (trusted HTML)
-//   hint                      what to do on your turn, after "Your move — "
+//   hint                      what to do on your turn, after "Your move — "; a string or a function returning one
 //   build(m)                  create the board inside m.table; call m.move(x) when the player picks a move
 //   snap(m, s)                show state s at once, no animation
 //   play(m, s, i)             animate move s.moves[i] from the position before it; return false if it cannot
@@ -81,8 +81,27 @@ const m = {
   nameOf: s => (latest.players[s] || {}).name || 'Rival',
   still: () => document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches,
   ready: () => !!(shown && latest && !running && !sending && m.playing() && !latest.finished && latest.players[1] && latest.turn === latest.me),
-  move,
+  move, tumble,
+  hint: () => { if (latest) status(latest, latest.me); },   // redraw the status line after a change of hint
 };
+// Knocks elements off the table: each leaps from where it is, after its own delay, and falls off the page.
+// list: [{ el, wait }]. prep(el) can fix styles that depended on the board it is leaving.
+function tumble(list, prep) {
+  const start = performance.now(); let last = start;
+  const all = list.map(o => { const r = o.el.getBoundingClientRect(); return { e: o.el, wait: o.wait, x: r.left, y: r.top, a: 0, vx: (Math.random() - .5) * 420, vy: -120 - Math.random() * 320, va: (Math.random() - .5) * 500 }; });
+  const draw = o => { o.e.style.transform = `translate(${o.x}px,${o.y}px) rotate(${o.a}deg)`; };
+  all.forEach(o => { if (prep) prep(o.e); o.e.style.left = o.e.style.top = '0'; o.e.style.position = 'absolute'; draw(o); m.fx.append(o.e); });
+  requestAnimationFrame(function step(now) {
+    const dt = Math.min(.034, Math.max(0, now - last) / 1000); last = now; let alive = false;
+    for (const o of all) {
+      if (o.done) continue;
+      alive = true; if (now - start < o.wait) continue;
+      o.vy += 2100 * dt; o.x += o.vx * dt; o.y += o.vy * dt; o.a += o.va * dt; draw(o);
+      if (o.y > innerHeight + 80 || now - start > 4000) { o.e.remove(); o.done = true; }
+    }
+    if (alive) requestAnimationFrame(step);
+  });
+}
 
 // ---------- keeping the board in step with the room ----------
 function accept(s) {
@@ -186,7 +205,7 @@ function status(s, mine) {
     kids.push(r);
   } else if (s.finished || s.turn === -1) kids.push(el('span', '', cfg.ending || ''));
   else if (!m.playing()) kids.push(el('span', '', `Spectating — ${m.nameOf(s.turn)} to move`));
-  else if (s.turn === mine) kids.push(el('span', '', el('strong', '', 'Your move'), ' — ' + cfg.hint));
+  else if (s.turn === mine) kids.push(el('span', '', el('strong', '', 'Your move'), ' — ' + (typeof cfg.hint === 'function' ? cfg.hint() : cfg.hint)));
   else kids.push(el('span', '', s.players[1 - mine].online ? `${m.nameOf(1 - mine)} is thinking` : `${m.nameOf(1 - mine)} is away. The match will keep until they are back.`));
   swap($('#status'), kids);
 }

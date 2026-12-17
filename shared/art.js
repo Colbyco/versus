@@ -32,4 +32,16 @@ window.VS_ART = {
     }
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  checkers: (() => {
+    const pc = { '1,3': 'a', '3,3': 'a', '7,3': 'a', '5,3': 'A', '4,2': 'b', '6,2': 'b', '2,0': 'b', '4,0': 'b', '8,0': 'b', '7,1': 'B' }, S = 29;
+    let o = '<rect x="22" y="9" width="276" height="130" rx="12" fill="#452a35"/><rect x="22" y="4" width="276" height="130" rx="12" fill="#6b4453"/>';
+    for (let y = 0; y < 4; y++) for (let x = 0; x < 9; x++) {
+      const X = 29.5 + x * S, Y = 11 + y * S, p = pc[x + ',' + y], cx = X + S / 2, cy = Y + S / 2 - 1; o += `<rect x="${X}" y="${Y}" width="${S}" height="${S}" fill="${(x + y) % 2 ? '#d8cfdc' : '#3d3349'}"/>`;
+      if (!p) continue;
+      const a = p.toLowerCase() === 'a'; o += `<circle cx="${cx}" cy="${cy + 2.5}" r="11.5" fill="${a ? '#4535c2' : '#bd6414'}"/><circle cx="${cx}" cy="${cy}" r="11.5" fill="${a ? '#6d5cff' : '#ff9a3d'}"/>`;
+      if (p !== p.toLowerCase()) o += `<path transform="translate(${cx - 7.8},${cy - 8}) scale(.65)" fill="${a ? '#fff' : '#4a1f00'}" d="M3 7l4.6 4L12 4l4.4 7L21 7l-1.8 10H4.8zM5 18.5h14V21H5z"/>`;
+      else o += a ? `<circle cx="${cx}" cy="${cy}" r="5" fill="none" stroke="#fff9" stroke-width="2"/>` : `<circle cx="${cx}" cy="${cy}" r="3.4" fill="#4a1f00aa"/>`;
+    }
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
+  })(),
 };

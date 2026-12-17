@@ -1,0 +1,31 @@
+/* --c is one square. Pieces sit in their own layer above the squares. */
+#table{--c:clamp(34px,min((100vw - 44px)/8,(100vh - 300px)/8),74px);position:relative;width:calc(var(--c)*8 + 20px);margin:4px auto 10px;padding:10px;border-radius:14px;background:#6b4453;box-shadow:0 5px 0 #452a35,0 18px 40px #0009;touch-action:manipulation}
+#squares{display:grid;grid-template-columns:repeat(8,var(--c));border-radius:4px;overflow:hidden}
+.sq{width:var(--c);height:var(--c);border:0;padding:0;background:#d8cfdc;position:relative;cursor:default}
+.sq.dark{background:#3d3349}
+.sq.was{background:#594a6b}
+.sq.can{cursor:grab;touch-action:none}.sq.to{cursor:pointer}
+.sq.to:after{content:"";position:absolute;inset:34%;border-radius:50%;background:#fff;opacity:.85}
+.sq.to:hover:after,.sq.aim:after{inset:24%}
+.sq:focus-visible{outline:3px solid #b9afff;outline-offset:-3px}
+#pieces{position:absolute;inset:10px;pointer-events:none}
+.pc{--k:#6d5cff;--e:#4535c2;position:absolute;width:var(--c);height:var(--c);display:grid;place-items:center}
+.pc.s1{--k:#ff9a3d;--e:#bd6414}
+.pc b{position:relative;width:80%;height:80%;border-radius:50%;background:var(--k);box-shadow:0 calc(var(--c)*.06) 0 var(--e),0 calc(var(--c)*.1) calc(var(--c)*.12) #0009,inset 0 0 0 calc(var(--c)*.055) #ffffff38;display:grid;place-items:center;transition:translate .12s}
+/* a ring and a dot, so the sides differ by more than colour */
+.pc b:after{content:"";border-radius:50%}
+.pc.s0 b:after{width:42%;height:42%;border:calc(var(--c)*.055) solid #fff9}
+.pc.s1 b:after{width:26%;height:26%;background:#4a1f00aa}
+.pc.king b:after{display:none}
+.pc svg{display:none;width:58%;height:58%}.pc.king svg{display:block}
+.pc.s0 svg{fill:#fff}.pc.s1 svg{fill:#4a1f00}
+.pc.free b{outline:3px solid #fff;outline-offset:1px}
+.pc.sel b{translate:0 -8%;outline:4px solid #fff;outline-offset:1px}
+.pc.gone{opacity:.3}
+.plate .pts{font-size:14px;font-weight:700;color:var(--muted)}
+.plate .who:after{content:"";order:-1;width:18px;height:18px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 3px #0003}
+.plate[data-seat="0"] .who:after{background:#6d5cff}.plate[data-seat="1"] .who:after{background:#ff9a3d}
+#center{width:min(100%,640px);margin:0 auto}
+#status{min-height:60px}
+.layout{grid-template-columns:minmax(0,640px) 270px}
+@media (max-width:1060px){.layout{grid-template-columns:minmax(0,820px)}}
