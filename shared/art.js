@@ -54,4 +54,11 @@ window.VS_ART = {
     });
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  crib: (() => {
+    const hole = (x, y) => `<circle cx="${x}" cy="${y}" r="2.200" fill="#0006"/>`, card = (x, y, a, r, s, red) => `<g transform="translate(${x} ${y}) rotate(${a})"><rect x="-23" y="-33" width="46" height="66" rx="6" fill="#f6f3ea"/><text x="-17" y="-13" font-size="19" font-weight="800" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${r}</text><text x="0" y="20" font-size="26" text-anchor="middle" fill="${red ? '#d0263c' : '#1b1c26'}">${s}</text></g>`;
+    let o = '<rect x="22" y="92" width="276" height="36" rx="12" fill="#8a5a33"/>';
+    for (let i = 0; i < 25; i++) o += hole(36 + i * 10.300 + Math.floor(i / 5) * 3, 103) + hole(36 + i * 10.300 + Math.floor(i / 5) * 3, 117);
+    o += '<circle cx="181.200" cy="103" r="4.500" fill="#7c6cff"/><circle cx="143" cy="103" r="4.500" fill="#7c6cff"/><circle cx="122.400" cy="117" r="4.500" fill="#ff5d8f"/><circle cx="87.500" cy="117" r="4.500" fill="#ff5d8f"/>';
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${card(104, 46, -14, '7', '♠')}${card(160, 40, 0, '8', '♥', 1)}${card(216, 46, 14, 'J', '♣')}${o}</svg>`;
+  })(),
 };

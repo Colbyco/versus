@@ -44,6 +44,10 @@ const panels = {
     if (!c.played) return [el('p', 'empty', 'No finished matches yet.')];
     return [VS.form(c.form), nums([['Matches', c.played], ['Win rate', Math.round(c.w / c.played * 100) + '%'], ['Average moves', c.avg], ['Fewest moves', c.best], ['Average over the shortest', c.over == null ? null : '+' + c.over], ['Perfect sorts', c.perfect]])];
   },
+  crib(c) {
+    if (!c.played) return [el('p', 'empty', 'No finished matches yet.')];
+    return [VS.form(c.form), nums([['Matches', c.played], ['Win rate', Math.round(c.w / c.played * 100) + '%'], ['Skunks', c.skunks], ['Biggest win', c.margin == null ? null : '+' + c.margin], ['Best hand', c.best], ['Average hand', c.hand], ['Average crib', c.crib], ['Pegged per deal', c.peg]])];
+  },
 };
 const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : r.game === 'chess' ? ({ mate: `Checkmate in ${r.detail.moves}`, stale: 'Stalemate', material: 'Too few pieces', repeat: 'Repetition', fifty: '50-move rule' }[r.detail.why] || 'Draw agreed') : r.game === 'four' ? (r.outcome === 't' ? 'Board full' : `${r.detail.discs} discs`) : r.game === 'checkers' ? `${r.detail.left} left vs ${12 - r.detail.taken}` : r.game === 'sort' ? `${r.score} vs ${r.opp_score} moves` : `${r.score}–${r.opp_score}`;
 const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

@@ -23,7 +23,10 @@
 //   note(m, s, seat)          small text beside a player's name
 //   solo()                    status line before a rival has joined
 //   news(m, p, s)             a toast for what changed between states p and s, or null
-// and saves moves with m.send(fn, body). Its state must carry a counter, state.v, that goes up with every change.
+//   acting(m, s, seat)        is it up to that seat to do something? Lights their name plate (optional)
+//   busy()                    true while the board is still showing how the match ended, to hold the result back (optional)
+//   again                     what a rematch brings, for the toast: "new puzzle" unless given
+// and saves moves with m.send(fn, body), and calls m.refresh() to redraw the plates, status and side panel. Its state must carry a counter, state.v, that goes up with every change.
 window.VSMatch = cfg => {
 'use strict';
 const { $, el, me: who, settings, rpc, nice, toast } = VS;
@@ -90,6 +93,7 @@ const m = {
   still: () => document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches,
   ready: () => !!(shown && latest && !running && !sending && m.playing() && !latest.finished && latest.players[1] && latest.turn === latest.me),
   move, tumble, send,
+  refresh: () => { if (latest && shown) paint(); },
   hint: () => { if (latest) status(latest, latest.me); },   // redraw the status line after a change of hint
 };
 // Knocks elements off the table: each leaps from where it is, after its own delay, and falls off the page.
@@ -125,7 +129,7 @@ function notify(p, s) {
     else if (p.offer === s.me) toast(`${m.nameOf(1 - s.me)} turned down the draw`);
   }
   if (cfg.race) {
-    const t = !p.players[1] && s.players[1] ? (s.me !== 1 ? `${m.nameOf(1)} joined` : null) : s.match > p.match ? `Match ${s.match} — new puzzle` : cfg.news(m, p, s);
+    const t = !p.players[1] && s.players[1] ? (s.me !== 1 ? `${m.nameOf(1)} joined` : null) : s.match > p.match ? `Match ${s.match} — ${cfg.again || 'new puzzle'}` : cfg.news(m, p, s);
     if (!t) return;
     toast(t, 'nudge');
     if (s.me != null && settings.nudge) { VS.blip(); if (document.hidden) document.title = `● ${t} · ${game.name}`; }
@@ -206,7 +210,7 @@ function paint() {
   if (shown) cfg.paint(m, m.ready());
   $('#matchTag').textContent = 'Match ' + s.match;
   [['#plateBot', mine], ['#plateTop', 1 - mine]].forEach(([sel, x]) => {
-    const p = $(sel), pl = s.players[x], on = !!pl && pl.online, turn = !cfg.race && !s.finished && !!s.players[1] && s.turn === x;
+    const p = $(sel), pl = s.players[x], on = !!pl && pl.online, turn = !s.finished && !!s.players[1] && (cfg.race ? !!cfg.acting && cfg.acting(m, s, x) : s.turn === x);
     p.dataset.seat = x; p.classList.toggle('on', on); p.classList.toggle('turn', turn);
     p.querySelector('.who').textContent = !pl ? 'Waiting for a rival' : m.playing() && x === mine ? `${pl.name} (you)` : pl.name;
     p.querySelector('.pts').textContent = cfg.points && shown && pl ? cfg.points(m, x) : '';
@@ -223,7 +227,7 @@ function status(s, mine) {
   if (!s.players[1]) {
     kids.push(el('span', '', cfg.solo ? cfg.solo() : 'Send your rival the link. The match starts when they open it.'));
     const l = el('button', 'btn primary', 'Copy invite link'); l.onclick = () => link(false); kids.push(l);
-  } else if (s.finished && !running) {
+  } else if (s.finished && !running && !(cfg.busy && cfg.busy())) {
     const w = s.winner;
     const head = s.ended === 'agreed' ? 'A draw by agreement' : s.ended !== 'resigned' ? cfg.result(m, s) : !m.playing() ? `${m.nameOf(1 - w)} resigned — ${m.nameOf(w)} wins` : w === mine ? `${m.nameOf(1 - mine)} resigned — you win` : 'You resigned';
     const r = el('div', 'result', el('span', 'head', head));

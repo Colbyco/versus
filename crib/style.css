@@ -1,0 +1,40 @@
+/* Card sizes follow --cw, the width of a card, which crib/app.js sets from the width of the mat. Cards are placed from script. */
+#table{width:min(100%,600px);margin:0 auto;display:flex;flex-direction:column;gap:8px;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+#pegboard{border-radius:14px;background:linear-gradient(#80583a,#644227);padding:3px 6px;box-shadow:inset 0 1px 0 #ffffff2e,0 2px 8px #0005}
+#pegboard svg{display:block;width:100%}
+#pegboard .h{fill:#2a180c}
+#pegboard path.skunk{stroke:#ffffff59;stroke-width:1;stroke-dasharray:2 2}#pegboard text.skunk{fill:#ffffff8c;font-size:7px;font-weight:800;text-anchor:middle}
+.peg{transition:transform .55s cubic-bezier(.3,0,.2,1);stroke:#fff;stroke-width:1.200}
+.peg.p1{fill:#7c6cff}.peg.p0{fill:#ff5d8f}.peg.back{stroke:#ffffffa6}
+#plateBot .pts{color:#a99dff}#plateTop .pts{color:#ff8fb1}
+
+#felt{border-radius:18px;background:radial-gradient(120% 90% at 50% 40%,#1c4a39,#11291f);padding:12px 12px 14px;border:1px solid #27584a}
+#mat{position:relative;transition:height .25s}
+.pc{position:absolute;left:0;top:0;width:var(--cw);height:calc(var(--cw)*1.4);border-radius:calc(var(--cw)*.1);background:#f6f3ea;color:#1b1c26;border:0;padding:0;margin:0;transform-origin:0 0;
+  transition:transform .34s cubic-bezier(.3,0,.2,1),filter .2s,opacity .3s;box-shadow:0 1px 0 #0006,0 3px 9px #0006;font-weight:800;font-family:inherit;cursor:default;text-align:left;overflow:hidden}
+.pc.s1,.pc.s2{color:#d0263c}
+.pc b{position:absolute;left:9%;top:4%;font-size:calc(var(--cw)*.36);line-height:1;letter-spacing:-.04em}
+.pc i{position:absolute;left:9%;top:calc(var(--cw)*.42);font-size:calc(var(--cw)*.3);font-style:normal;line-height:1}
+.pc em{position:absolute;right:7%;bottom:4%;font-size:calc(var(--cw)*.64);font-style:normal;line-height:1}
+.pc.back{background:repeating-linear-gradient(45deg,#4a3fb5 0 5px,#5b4fd0 5px 10px);box-shadow:inset 0 0 0 calc(var(--cw)*.06) #f6f3ea,0 1px 0 #0006,0 3px 9px #0006}
+.pc.can{cursor:pointer}.pc.can:hover{filter:brightness(1.06)}
+.pc.up{box-shadow:0 0 0 3px var(--accent),0 8px 16px #0008}
+.pc.dim,.pc.old{filter:brightness(.6)}
+.pc.cut{box-shadow:0 0 0 2px var(--near),0 3px 9px #0006}
+.pc:focus-visible{outline:3px solid #fff;outline-offset:1px}
+#count{position:absolute;right:0;top:0;padding:3px 11px;border-radius:99px;background:#00000066;font-weight:800;font-size:14px;font-variant-numeric:tabular-nums}
+#cribtag{position:absolute;right:0;font-size:11px;line-height:1;color:#b9c9c0;white-space:nowrap}
+#say{position:absolute;left:50%;translate:-50% 0;z-index:50;padding:5px 13px;border-radius:99px;background:var(--near);color:#1b1206;font-weight:800;font-size:14px;white-space:nowrap;pointer-events:none;opacity:0}
+#say.go{animation:say 1.3s}
+@keyframes say{0%{opacity:0;transform:translateY(6px) scale(.9)}12%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0;transform:translateY(-8px)}}
+
+#show{position:absolute;left:0;right:0;top:0;z-index:60;background:#10221bf2;border-radius:12px;padding:8px 12px;display:grid;gap:8px;user-select:text;-webkit-user-select:text}
+.count{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:3px 10px;animation:countin .3s}
+@keyframes countin{from{opacity:0;transform:translateY(6px)}}
+.count .t{grid-column:1/3;font-size:13px}.count .n{grid-column:3;grid-row:1/3;font-size:24px;line-height:1;font-variant-numeric:tabular-nums}
+.count .cs{display:flex;gap:3px}
+.mc{background:#f6f3ea;color:#1b1c26;border-radius:5px;padding:2px 4px;font-weight:800;font-size:13px;line-height:1.1;white-space:nowrap}.mc.s1,.mc.s2{color:#d0263c}.mc.cut{box-shadow:0 0 0 2px var(--near);margin-left:5px}
+.count .why{margin:0;font-size:12px;color:#b9c9c0}
+.tally{list-style:none;margin:8px 0 0;padding:0;display:grid;gap:4px;font-size:13px}.tally li{display:flex;justify-content:space-between;gap:8px;color:var(--muted)}.tally b{color:var(--text)}
+@media (max-width:420px){.count{grid-template-columns:1fr auto}.count .t{grid-column:1}.count .n{grid-column:2;grid-row:1/4}.count .cs,.count .why{grid-column:1}}
+@media (prefers-reduced-motion:reduce){.pc,.peg{transition:none}}
