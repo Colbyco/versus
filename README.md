@@ -33,7 +33,7 @@ Chess rules exist twice, in `chess/engine.js` and in `wv_chess_*`. Both give the
 
 Color Sort has no turns: both players sort the same tubes at once. `shared/match.js` supports that with `race: true`, and the browser saves its whole move list through `wv_sort_play`. Until you finish, `wv_b_view` only tells you how many tubes your rival has sorted. Boards come from `db/sort_boards.txt`, where the number is the proven shortest solution; the rules exist in both `sort/engine.js` and `wv_sort_run`.
 
-Cribbage also uses `race: true`, because both players discard at once. Its rules live only on the server (`wv_crib_apply`, through `wv_crib_play`): it deals, calls "go", counts the hands and deals again. Each hand keeps a log, and `crib/app.js` draws the table from that log, one entry at a time. `wv_b_view` holds back the hands, the crib and the starter; spectators see card backs.
+Cribbage also uses `race: true`, because both players discard at once. Its rules live only on the server (`wv_crib_apply`, through `wv_crib_play`): it deals, calls "go", counts the hands and deals again. Each hand keeps a log, and `crib/app.js` draws the table from that log, one entry at a time. `wv_b_view` holds back the hands, the crib and the starter; spectators see card backs. A room can switch on "count your own" (`wv_crib_option`): the hands are then counted in a `count` phase, where each player says what their cards are worth and the rival can take what was missed.
 
 ## Adding a turn-based game
 

@@ -221,7 +221,8 @@ returns jsonb language sql immutable set search_path to 'public' as $$
   select case when p_game = 'sort' then jsonb_build_object('b', p_state->'b', 'v', p_state->'v', 'par', case when p_finished then p_state->'par' end,
     'p', (select jsonb_agg(case when p_finished or p_seat is null or i = p_seat or (p_state#>>array['p', p_seat::text, 'done'])::boolean then p_state->'p'->i
        else jsonb_build_object('k', p_state->'p'->i->'k', 'done', p_state->'p'->i->'done') end order by i) from generate_series(0, 1) i))
-    when p_game = 'crib' then (p_state - 'hands' - 'left' - 'crib' - 'cut' - 'series' - 'stat') || jsonb_build_object('mine', case when p_seat is not null then p_state->'hands'->p_seat end)
+    when p_game = 'crib' then (p_state - 'hands' - 'left' - 'crib' - 'cut' - 'series' - 'stat') || jsonb_build_object('mine', case when p_seat is not null then p_state->'hands'->p_seat end,
+      'crib', case when p_state->>'phase' = 'count' then p_state->'crib' end)
     when p_game in ('checkers', 'chess') then p_state - 'seen' when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
     'bag', length(p_state->>'bag'), 'held', jsonb_build_array(length(p_state->'racks'->>0), length(p_state->'racks'->>1)),
     'rack', case when p_seat is not null then p_state->'racks'->>p_seat end,
@@ -440,6 +441,7 @@ end $$;
 -- A card is 0-51: rank = card / 4 (0 ace ... 10 jack, 11 queen, 12 king), suit = card % 4.
 -- Both players discard at once and "go" is called automatically, so this game uses wv_crib_play, not wv_b_move.
 -- state.log lists what has happened in the hand so far; every entry carries the scores after it. state.last keeps the hand before.
+-- state.self: the players count their own hands and crib this hand (see the 'count' phase in wv_crib_apply). state.want is the choice for the next deal.
 create or replace function public.wv_ints(p jsonb)
 returns int[] language sql immutable set search_path to 'public' as $$
   select coalesce(array_agg(x::int order by o), '{}') from jsonb_array_elements_text(p) with ordinality t(x, o)
@@ -451,7 +453,7 @@ returns jsonb language sql volatile set search_path to 'public' as $$
 $$;
 create or replace function public.wv_crib_init()
 returns jsonb language sql volatile set search_path to 'public' as $$
-  select wv_crib_deal() || jsonb_build_object('v', 0, 'hand', 1, 'dealer', 0, 'turn', 1, 'phase', 'discard', 'disc', '[false,false]'::jsonb, 'count', 0, 'go', null,
+  select wv_crib_deal() || jsonb_build_object('v', 0, 'self', false, 'want', false, 'hand', 1, 'dealer', 0, 'turn', 1, 'phase', 'discard', 'disc', '[false,false]'::jsonb, 'count', 0, 'go', null,
     'scores', '[0,0]'::jsonb, 'sc0', '[0,0]'::jsonb, 'left', '[[],[]]'::jsonb, 'crib', '[]'::jsonb, 'series', '[]'::jsonb, 'log', '[]'::jsonb, 'last', null,
     'stat', '[{"peg":0,"hand":0,"hn":0,"crib":0,"cn":0,"best":0},{"peg":0,"hand":0,"hn":0,"crib":0,"cn":0,"best":0}]'::jsonb)
 $$;
@@ -503,12 +505,15 @@ begin
   return jsonb_build_object('n', coalesce((select sum((e->>'n')::int) from jsonb_array_elements(parts) e), 0), 'parts', parts);
 end $$;
 -- One action by a seat: {"d": [card, card]} sends two cards to the crib, {"c": card} plays a card. Returns the new state.
+-- With self counting there are three more, each a set of numbers from 0 to 29: {"n"} the non-dealer's own hand; then {"m", "n", "k"} from the dealer:
+-- what the rival's hand is really worth, their own hand, their crib; then {"m", "k"} from the non-dealer: what the dealer's hand and crib are really worth.
 -- p_hand and p_n (the hand number and how long its log is) must match, so nobody acts on a table they have not seen.
 create or replace function public.wv_crib_apply(p_state jsonb, p_seat int, p_hand int, p_n int, p_move jsonb)
 returns jsonb language plpgsql volatile set search_path to 'public' as $$
 declare st jsonb := p_state; dealer int := (p_state->>'dealer')::int; oth int := 1 - p_seat; sc int[] := wv_ints(p_state->'scores'); log jsonb := p_state->'log';
   stat jsonb := p_state->'stat'; cut int := (p_state->>'cut')::int; go int := (p_state->>'go')::int; d int[]; mine int[]; theirs int[]; series int[]; cards int[];
   cnt int; c int; v int; n int := 0; s int; step int; turn int; pg jsonb; res jsonb; done boolean := false; over boolean := false;
+  self boolean := coalesce((p_state->>'self')::boolean, false); tally jsonb := p_state->'tally'; ops jsonb; op jsonb; ev jsonb; key text; j int; said int; worth int; back int;
 begin
   if (st->>'hand')::int is distinct from p_hand then raise exception 'out of sync'; end if;
   if st->>'phase' = 'discard' then
@@ -550,7 +555,9 @@ begin
     end if;
     stat := jsonb_set(stat, array[p_seat::text, 'peg'], to_jsonb((stat->p_seat->>'peg')::int + n));
     st := st || jsonb_build_object('left', jsonb_set(st->'left', array[p_seat::text], to_jsonb(mine)), 'series', to_jsonb(series), 'count', cnt, 'go', go, 'turn', turn);
-    if done and not over then   -- the count: the non-dealer's hand first, then the dealer's, then the crib. It stops the moment someone is home.
+    if done and not over and self then   -- the players count for themselves: the 'count' phase below
+      st := st || jsonb_build_object('phase', 'count', 'tally', jsonb_build_object('step', 0), 'turn', 1 - dealer); done := false;
+    elsif done and not over then   -- the count: the non-dealer's hand first, then the dealer's, then the crib. It stops the moment someone is home.
       for step in 0..2 loop
         s := case when step = 0 then 1 - dealer else dealer end;
         cards := wv_ints(case when step = 2 then st->'crib' else st->'hands'->s end);
@@ -561,13 +568,57 @@ begin
         if sc[s + 1] >= 121 then over := true; exit; end if;
       end loop;
     end if;
+  elsif st->>'phase' = 'count' then
+    -- Self counting, still in the usual order: non-dealer's hand, dealer's hand, crib. Whoever counts scores what they say, up to what the cards are worth.
+    -- The rival then says what it is really worth and takes the difference (muggins). Any number that is too high gives the extra to the other player.
+    if jsonb_array_length(log) is distinct from p_n then raise exception 'out of sync'; end if;
+    if (st->>'turn')::int <> p_seat then raise exception 'not your turn'; end if;
+    step := (tally->>'step')::int;
+    foreach key in array (case step when 0 then array['n'] when 1 then array['m', 'n', 'k'] else array['m', 'k'] end) loop
+      if coalesce((p_move->key)::text, '') !~ '^\d{1,2}$' or (p_move->>key)::int > 29 then raise exception 'bad move'; end if;
+    end loop;
+    ops := case step
+      when 0 then jsonb_build_array(jsonb_build_object('o', 'claim', 'k', 'hand', 's', 1 - dealer, 'v', p_move->'n'))
+      when 1 then jsonb_build_array(jsonb_build_object('o', 'judge', 'k', 'hand', 's', 1 - dealer, 'v', p_move->'m'), jsonb_build_object('o', 'claim', 'k', 'hand', 's', dealer, 'v', p_move->'n'))
+      else jsonb_build_array(jsonb_build_object('o', 'judge', 'k', 'hand', 's', dealer, 'v', p_move->'m'),
+        jsonb_build_object('o', 'claim', 'k', 'crib', 's', dealer, 'v', tally->'k'), jsonb_build_object('o', 'judge', 'k', 'crib', 's', dealer, 'v', p_move->'k')) end;
+    for op in select * from jsonb_array_elements(ops) loop   -- s owns the cards, j is the other player
+      s := (op->>'s')::int; j := 1 - s; v := (op->>'v')::int;
+      cards := wv_ints(case when op->>'k' = 'crib' then st->'crib' else st->'hands'->s end);
+      res := wv_crib_show(cards, cut, op->>'k' = 'crib'); worth := (res->>'n')::int;
+      if op->>'o' = 'claim' then
+        n := least(v, worth); back := greatest(v - worth, 0);
+        sc[s + 1] := least(121, sc[s + 1] + n);
+        if sc[s + 1] < 121 then sc[j + 1] := least(121, sc[j + 1] + back); else back := 0; end if;
+        ev := jsonb_build_object('t', 'claim', 's', s, 'k', op->'k', 'c', to_jsonb(cards), 'said', v, 'n', n, 'over', back, 'sc', to_jsonb(sc));
+        if v > worth then ev := ev || jsonb_build_object('worth', worth, 'parts', res->'parts'); end if;   -- counted too high: nothing left to spot
+        log := log || ev;
+        stat := jsonb_set(stat, array[s::text], (stat->s) || case when op->>'k' = 'crib' then jsonb_build_object('crib', (stat->s->>'crib')::int + n, 'cn', (stat->s->>'cn')::int + 1)
+          else jsonb_build_object('hand', (stat->s->>'hand')::int + n, 'hn', (stat->s->>'hn')::int + 1, 'best', greatest((stat->s->>'best')::int, n)) end);
+        stat := jsonb_set(stat, array[j::text, 'mug'], to_jsonb(coalesce((stat->j->>'mug')::int, 0) + back));
+      else
+        select e into ev from jsonb_array_elements(log) e where e->>'t' = 'claim' and (e->>'s')::int = s and e->>'k' = op->>'k';
+        said := (ev->>'said')::int;
+        continue when said > worth;
+        if v < said then raise exception 'bad move'; end if;
+        n := case when v <= worth then v - said else 0 end; back := greatest(v - worth, 0);
+        sc[j + 1] := least(121, sc[j + 1] + n);
+        if sc[j + 1] < 121 then sc[s + 1] := least(121, sc[s + 1] + back); else back := 0; end if;
+        log := log || jsonb_build_object('t', 'judge', 's', j, 'o', s, 'k', op->'k', 'call', v, 'n', n, 'back', back, 'worth', worth, 'parts', res->'parts', 'sc', to_jsonb(sc));
+        stat := jsonb_set(jsonb_set(stat, array[j::text, 'mug'], to_jsonb(coalesce((stat->j->>'mug')::int, 0) + n)), array[s::text, 'mug'], to_jsonb(coalesce((stat->s->>'mug')::int, 0) + back));
+      end if;
+      over := sc[1] >= 121 or sc[2] >= 121;
+      exit when over;
+    end loop;
+    done := step = 2 and not over;
+    st := st || jsonb_build_object('turn', 1 - p_seat, 'tally', case step when 1 then jsonb_build_object('step', 2, 'k', p_move->'k') else jsonb_build_object('step', step + 1) end);
   else raise exception 'match over';
   end if;
   st := st || jsonb_build_object('scores', to_jsonb(sc), 'log', log, 'stat', stat, 'v', (st->>'v')::int + 1);
   if over then return st || jsonb_build_object('phase', 'over'); end if;
   if done then   -- next hand: the deal passes to the other player
     return st || wv_crib_deal() || jsonb_build_object('hand', p_hand + 1, 'dealer', 1 - dealer, 'turn', dealer, 'phase', 'discard', 'disc', '[false,false]'::jsonb,
-      'sc0', to_jsonb(sc), 'left', '[[],[]]'::jsonb, 'crib', '[]'::jsonb, 'log', '[]'::jsonb,
+      'sc0', to_jsonb(sc), 'left', '[[],[]]'::jsonb, 'crib', '[]'::jsonb, 'log', '[]'::jsonb, 'self', coalesce(st->'want', 'false'::jsonb), 'tally', null,
       'last', jsonb_build_object('hand', p_hand, 'dealer', dealer, 'sc0', st->'sc0', 'log', log));
   end if;
   return st;
@@ -725,7 +776,8 @@ returns jsonb language sql stable security definer set search_path to 'public' a
       'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'), 'best', max((detail->>'best')::int),
       'hand', round(sum((detail->>'hand')::int)::numeric / nullif(sum((detail->>'hn')::int), 0), 1),
       'crib', round(sum((detail->>'crib')::int)::numeric / nullif(sum((detail->>'cn')::int), 0), 1),
-      'peg', round(sum((detail->>'peg')::int)::numeric / nullif(sum((detail->>'deals')::int), 0), 1))
+      'peg', round(sum((detail->>'peg')::int)::numeric / nullif(sum((detail->>'deals')::int), 0), 1),
+      'mug', coalesce(sum((detail->>'mug')::int), 0))
     when 'tiles' then jsonb_build_object(
       'avg', round(avg(score) filter (where detail->>'ended' = 'played')),
       'high', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
@@ -879,6 +931,21 @@ begin
   return wv_b_json(pid, p_code);
 end $$;
 
+-- Cribbage: turns self counting on or off for the room. It starts with the next deal, or at once if nobody has discarded in the first hand.
+create or replace function public.wv_crib_option(p_secret uuid, p_code text, p_match int, p_self boolean)
+returns jsonb language plpgsql security definer set search_path to 'public' as $$
+declare pid uuid := wv_me(p_secret); r wv_b_rooms; st jsonb;
+begin
+  select * into r from wv_b_rooms where code = p_code for update;
+  if not found or r.game <> 'crib' then raise exception 'room not found'; end if;
+  if pid is distinct from r.p0 and pid is distinct from r.p1 then raise exception 'not in room'; end if;
+  if r.match_no <> p_match then raise exception 'match over'; end if;
+  st := r.state || jsonb_build_object('want', coalesce(p_self, false), 'v', (r.state->>'v')::int + 1);
+  if (st->>'hand')::int = 1 and st->>'phase' = 'discard' and st->'disc' = '[false,false]'::jsonb then st := st || jsonb_build_object('self', coalesce(p_self, false)); end if;
+  update wv_b_rooms set state = st, updated_at = now() where code = p_code;
+  return wv_b_json(pid, p_code);
+end $$;
+
 create or replace function public.wv_b_resign(p_secret uuid, p_code text, p_match int)
 returns jsonb language plpgsql security definer set search_path to 'public' as $$
 declare pid uuid := wv_me(p_secret); r wv_b_rooms;
@@ -923,7 +990,8 @@ returns jsonb language plpgsql security definer set search_path to 'public' as $
 declare pid uuid := wv_me(p_secret);
 begin
   update wv_b_rooms set match_no = match_no + 1, first = 1 - first, turn = 1 - first,
-    state = wv_b_init(game) || case when game = 'crib' then jsonb_build_object('dealer', first, 'turn', 1 - first) else '{}'::jsonb end, moves = '[]'::jsonb,
+    state = wv_b_init(game) || case when game = 'crib' then jsonb_build_object('dealer', first, 'turn', 1 - first,
+      'self', coalesce(state->'want', 'false'::jsonb), 'want', coalesce(state->'want', 'false'::jsonb)) else '{}'::jsonb end, moves = '[]'::jsonb,
     finished = false, winner = null, ended = null, offer = null, offered = '{-9,-9}', updated_at = now()
   where code = p_code and match_no = p_match and finished and pid in (p0, p1);
   return wv_b_json(pid, p_code);
@@ -1002,5 +1070,5 @@ revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_fou
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;
 grant execute on function public.wv_b_create(uuid,text), public.wv_b_join(uuid,text), public.wv_b_state(uuid,text),
-  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_sort_play(uuid,text,int,int,jsonb), public.wv_crib_play(uuid,text,int,int,int,jsonb), public.wv_b_draw(uuid,text,int,int,boolean), public.wv_b_next(uuid,text,int),
+  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_sort_play(uuid,text,int,int,jsonb), public.wv_crib_play(uuid,text,int,int,int,jsonb), public.wv_crib_option(uuid,text,int,boolean), public.wv_b_draw(uuid,text,int,int,boolean), public.wv_b_next(uuid,text,int),
   public.wv_find_room(text), public.wv_lobby(uuid), public.wv_profile(uuid) to anon, authenticated;

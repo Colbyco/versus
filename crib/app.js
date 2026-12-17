@@ -3,7 +3,7 @@
 // on screen, from the pegs to the count, is worked out from (rec, k) in view() and draw().
 (() => {
 'use strict';
-const { $, el, toast, nice } = VS, SEEN = 'wv_crib_seen';   // SEEN: the last hand whose count this player has looked at
+const { $, el, toast, nice } = VS, SEEN = 'wv_crib_seen', PREF = 'wv_crib_self';   // SEEN: the last hand whose count this player has looked at
 const RANK = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'], SUIT = '♠♥♦♣';
 const RNAME = ['Ace', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Jack', 'Queen', 'King'], SNAME = ['spades', 'hearts', 'diamonds', 'clubs'];
 const rank = c => c >> 2, suit = c => c & 3, val = c => Math.min(rank(c) + 1, 10);
@@ -13,22 +13,22 @@ const cap = t => t[0].toUpperCase() + t.slice(1);
 let m = null, rec = null, k = 0, G = null;
 let picked = [], pumping = false, sending = false, mem = null, shownPanel = '';
 const cards = new Map(), at = {}, from = {};   // elements on the mat by key; where each one sits; where one about to appear flies in from
-let mat, show, pill, bubble, tag, pegs;
+let mat, show, pill, bubble, tag, pegs, opt, entry = {}, askMode = '';
 
 // ---------- what the table should look like ----------
 function recOf(s, last) {
   const st = s.state, src = last ? st.last : st, me = m.playing() ? m.seat() : null;
-  const mine = me == null ? null : last ? (src.log.find(e => e.t === 'show' && e.k === 'hand' && e.s === me) || { c: [] }).c : st.mine;
+  const mine = me == null ? null : last ? (src.log.find(e => (e.t === 'show' || e.t === 'claim') && e.k === 'hand' && e.s === me) || { c: [] }).c : st.mine;
   return { match: s.match, hand: src.hand, dealer: src.dealer, sc0: src.sc0, log: src.log, mine, disc: last ? [true, true] : st.disc, now: !last };
 }
 function view() {
   const L = rec.log.slice(0, k), pile = []; let series = 0;
   L.forEach(e => { if (e.t === 'play') pile.push({ c: e.c, s: e.s, series }); else if (e.t === 'end') series++; });
   return { L, pile, series, sc: k ? L[k - 1].sc : rec.sc0, count: pile.filter(p => p.series === series).reduce((a, p) => a + val(p.c), 0),
-    cut: L.find(e => e.t === 'cut'), shows: L.filter(e => e.t === 'show') };
+    cut: L.find(e => e.t === 'cut'), shows: L.filter(e => e.t === 'show' || e.t === 'claim'), judged: L.filter(e => e.t === 'judge') };
 }
 const atRest = () => !!rec && rec.now && k === rec.log.length && !pumping;
-const acting = (s, x) => atRest() && !s.finished && !!s.players[1] && (s.state.phase === 'discard' ? !s.state.disc[x] : s.state.phase === 'peg' && s.state.turn === x);
+const acting = (s, x) => atRest() && !s.finished && !!s.players[1] && (s.state.phase === 'discard' ? !s.state.disc[x] : s.state.phase !== 'over' && s.state.turn === x);
 const myMove = () => m.playing() && !sending && acting(m.state, m.seat());
 const isMe = s => m.playing() && s === m.seat();
 const whose = s => isMe(s) ? 'Your' : m.nameOf(s) + '’s';
@@ -82,7 +82,8 @@ function draw() {
   fresh.forEach((e, i) => { e.style.transition = ''; if (fresh.length > 3) { e.style.transitionDelay = i * 35 + 'ms'; setTimeout(() => { e.style.transitionDelay = ''; }, 700); } });
   for (const e of cards.values()) e.style.transform = tf(e._p);
 
-  pill.hidden = !v.cut || v.shows.length > 0; pill.textContent = 'Count ' + v.count;
+  pill.hidden = !v.cut || v.shows.length > 0 || (v.pile.length === 8 && !v.count);
+  opt.hidden = !m.playing(); opt.textContent = `Count your own: ${st.want ? 'on' : 'off'}`; opt.setAttribute('aria-pressed', !!st.want); pill.textContent = 'Count ' + v.count;
   tag.textContent = `${whose(rec.dealer)} crib`; tag.style.top = G.mid - 16 + 'px';
   panel(v);
   mat.style.height = Math.max(G.bot + G.ch, show.hidden ? 0 : show.offsetHeight) + 'px';
@@ -95,16 +96,59 @@ function draw() {
 }
 const mini = (c, cls) => { const e = el('span', `mc s${suit(c)} ${cls || ''}`, short(c)); e.setAttribute('aria-label', long(c)); return e; };
 const KIND = { fifteen: 'Fifteens', pair: 'Pairs', run: 'Runs', flush: 'Flush', nobs: 'Jack of the turned-up suit' };
+const other = s => isMe(1 - s) ? 'you' : m.nameOf(1 - s);
+// What happened when a player counted their own cards (e), and what the rival's second look (j) found.
+function story(e, j) {
+  if (e.over) return `${does(e.s, 'count', 'it as ' + e.said)}, but it is worth ${e.worth}. ${e.over} to ${other(e.s)}.`;
+  if (!j) return `${does(e.s, 'count', 'it as ' + e.said)}.`;
+  if (j.n) return `Worth ${j.worth}. ${does(j.s, 'call', 'muggins')} for ${j.n}.`;
+  if (j.back) return `${does(j.s, 'call', 'it ' + j.call)}, but it is worth ${j.worth}. ${j.back} to ${other(j.s)}.`;
+  return j.worth > e.said ? `Worth ${j.worth}. Nobody spotted the other ${j.worth - e.said}.` : 'Counted right.';
+}
+function section(e, v) {
+  const j = e.t === 'claim' ? v.judged.find(x => x.k === e.k && x.o === e.s) : null, parts = e.parts || (j && j.parts), sum = {};
+  if (parts) parts.forEach(p => { sum[p.w] = (sum[p.w] || 0) + p.n; });
+  const why = parts ? Object.keys(sum).map(w => `${KIND[w]} ${sum[w]}`).join(' · ') || 'Nothing to count' : '';
+  return el('div', 'count', el('b', 't', `${whose(e.s)} ${e.k}`), el('b', 'n', e.n),
+    el('span', 'cs', ...e.c.slice().sort((a, b) => a - b).map(c => mini(c)), mini(v.cut.c, 'cut')),
+    el('p', 'why', [why, e.t === 'claim' ? story(e, j) : ''].filter(Boolean).join(' — ')));
+}
+// Self counting: the numbers this player has to give now. entry keeps them while the panel is redrawn.
+function askBox(v, st, me) {
+  const step = st.tally.step, opp = 1 - me, r = m.nameOf(opp), box = el('div', 'askbox');
+  const hand = s => rec.log.filter(e => e.t === 'play' && e.s === s).map(e => e.c);
+  const field = (id, title, cards, min) => {
+    if (entry[id] == null || entry[id] < min) entry[id] = min;
+    const inp = el('input'), dn = el('button', 'btn', '−'), up = el('button', 'btn', '+');
+    const set = n => { entry[id] = Math.max(min, Math.min(29, Math.round(n) || 0)); inp.value = entry[id]; };
+    inp.type = 'number'; inp.min = min; inp.max = 29; inp.inputMode = 'numeric'; inp.value = entry[id]; inp.setAttribute('aria-label', title); inp.onchange = () => set(+inp.value);
+    inp.onfocus = () => inp.select();
+    dn.type = up.type = 'button'; dn.setAttribute('aria-label', 'One less'); up.setAttribute('aria-label', 'One more'); dn.onclick = () => set(entry[id] - 1); up.onclick = () => set(entry[id] + 1);
+    box.append(el('div', 'ask', el('b', 't', title), el('span', 'cs', ...cards.slice().sort((a, b) => a - b).map(c => mini(c)), mini(v.cut.c, 'cut')), el('span', 'step', dn, inp, up)));
+  };
+  if (step === 0) field('n', 'What is your hand worth?', hand(me), 0);
+  else {
+    const c = v.shows.find(e => e.t === 'claim' && e.s === opp && e.k === 'hand');
+    if (!c.over) field('m', `${r} counted this hand as ${c.said}. What is it really worth?`, hand(opp), c.said);
+    if (step === 1) { field('n', 'What is your hand worth?', hand(me), 0); field('k', 'What is your crib worth?', st.crib, 0); }
+    else field('k', `${r} counts the crib as ${st.tally.k}. What is it really worth?`, st.crib, st.tally.k);
+  }
+  box.append(el('p', 'why', 'Say too little and your rival can take the rest. Say too much and the extra is theirs.'), button(sending ? 'Sending' : 'Done', () => {
+    box.querySelectorAll('input').forEach(i => i.onchange());
+    act(step === 0 ? { n: entry.n } : step === 1 ? { m: entry.m || 0, n: entry.n, k: entry.k } : { m: entry.m || 0, k: entry.k });
+  }, sending));
+  return box;
+}
 function panel(v) {
-  const key = v.shows.length ? rec.match + ':' + rec.hand + ':' + v.shows.length : '';
+  const st = m.state.state, me = m.seat(), counting = rec.now && k === rec.log.length && !pumping && st.phase === 'count' && !m.state.finished;
+  const mode = !counting ? '' : m.playing() && st.turn === me ? 'ask' + st.tally.step : 'wait';
+  const key = v.shows.length || mode ? [rec.match, rec.hand, v.shows.length, v.judged.length, mode, sending].join(':') : '';
   if (key === shownPanel) return;
+  if (mode !== askMode) { entry = {}; askMode = mode; }
   shownPanel = key; show.hidden = !key;
-  show.replaceChildren(...v.shows.map(e => {
-    const sum = {}; e.parts.forEach(p => { sum[p.w] = (sum[p.w] || 0) + p.n; });
-    return el('div', 'count', el('b', 't', `${whose(e.s)} ${e.k}`), el('b', 'n', e.n),
-      el('span', 'cs', ...e.c.slice().sort((a, b) => a - b).map(c => mini(c)), mini(v.cut.c, 'cut')),
-      el('p', 'why', Object.keys(sum).map(w => `${KIND[w]} ${sum[w]}`).join(' · ') || 'Nothing to count'));
-  }));
+  const kids = v.shows.map(e => section(e, v));
+  if (mode === 'wait') kids.push(el('p', 'why', `${m.nameOf(st.turn)} is counting.`)); else if (mode) kids.push(askBox(v, st, me));
+  show.replaceChildren(...kids);
 }
 
 // ---------- the peg board: three streets of 40 holes, two tracks ----------
@@ -131,7 +175,7 @@ const mark = (s, hand) => VS.store.set(SEEN, seenMem = { code: s.code, match: s.
 function open(s) {
   const st = s.state, was = seenHand(s);
   picked = []; mem = null;
-  if (st.last && m.playing() && was != null && was < st.last.hand) { rec = recOf(s, true); k = Math.max(0, rec.log.findIndex(e => e.t === 'show')); }   // the count we never saw
+  if (st.last && m.playing() && was != null && was < st.last.hand) { rec = recOf(s, true); k = Math.max(0, rec.log.findIndex(e => e.t === 'show' || e.t === 'claim')); }   // the count we never saw
   else { rec = recOf(s, false); k = rec.log.length; if (m.playing() && was == null) mark(s, st.hand - 1); }
 }
 function say(text, s) {
@@ -143,7 +187,7 @@ function announce(e) {
   else if (e.t === 'go') say('Go', e.s);
   else if (e.t === 'end') { if (e.n) say(`${cap(e.why)} for 1`, e.s); }
   else if (e.t === 'cut') { VS.click(2); if (e.n) say('A jack turns up: 2 for the dealer', e.s); }
-  else VS.click(e.n);
+  else { VS.click(e.n); if (e.t === 'judge' && e.n) say(`Muggins for ${e.n}`, e.s); }
 }
 const dur = e => e.t === 'play' ? (e.n ? 1150 : isMe(e.s) ? 380 : 650) : e.t === 'go' ? 800 : e.t === 'end' ? (e.n ? 900 : 300) : e.t === 'cut' ? (e.n ? 1300 : 700) : 1300;
 function line(e) {
@@ -151,6 +195,8 @@ function line(e) {
   if (e.t === 'go') return does(e.s, 'say', 'go');
   if (e.t === 'end') return e.n ? does(e.s, 'take', `1 for ${e.why}`) : 'Thirty-one. The count starts again.';
   if (e.t === 'cut') return `${short(e.c)} turns up` + (e.n ? ` — 2 for ${isMe(e.s) ? 'you' : m.nameOf(e.s)}` : '');
+  if (e.t === 'claim') return does(e.s, 'count', `${isMe(e.s) ? 'your' : 'their'} ${e.k} as ${e.said}`);
+  if (e.t === 'judge') return e.n ? does(e.s, 'call', `muggins for ${e.n}`) : e.back ? does(e.s, 'call', 'it too high') : does(e.s, 'agree', '').trim();
   return `${whose(e.s)} ${e.k} counts ${e.n}`;
 }
 async function pump() {
@@ -197,9 +243,13 @@ function tap(c) {
   }
   draw(); m.hint();
 }
+async function toggleSelf(on) {
+  VS.store.set(PREF, on);
+  try { await m.send('wv_crib_option', { p_self: on }); } catch (e) { toast(nice(e)); }
+}
 async function act(move) {
   if (sending || !myMove()) return;
-  sending = true; m.hint();
+  sending = true; m.hint(); draw();
   if (move.d) move.d.forEach((c, i) => { from[`k${m.seat()}_${i}`] = at['c' + c]; });
   try { await m.send('wv_crib_play', { p_hand: rec.hand, p_n: rec.log.length, p_move: move }); picked = []; }
   catch (e) { if (!/out of sync|match over/.test(e.message)) toast(nice(e)); }
@@ -214,8 +264,9 @@ VSMatch({
     '<b>The crib.</b> You get six cards and put two face down in the crib, a spare hand that scores for the dealer. The deal swaps every hand.',
     '<b>The play.</b> Take turns laying a card and adding to the count, which can’t pass <b>31</b>. Making 15 or 31 scores 2; a pair 2, three of a kind 6, four 12; a run of three or more scores a point a card, in any order. The last card before the count restarts scores 1.',
     '<b>The count.</b> Each hand, then the crib, is counted with the turned-up card: every set of cards adding to 15 scores 2, every pair 2, runs a point a card, four cards of one suit 4 (5 with the turned-up card), and the jack of the turned-up suit 1.',
-    'Counting is done for you, and “go” is called for you when you can’t play. A jack turned up is 2 for the dealer.',
-    'Win before your rival reaches 91 and it’s a <b>skunk</b>.'],
+    'Counting is done for you unless Count your own is on, and “go” is called for you when you can’t play. A jack turned up is 2 for the dealer.',
+    'Win before your rival reaches 91 and it’s a <b>skunk</b>.',
+    '<b>Count your own</b> (the switch under the table) makes you each say what your hand and crib are worth. Say too little and your rival can take the rest by calling muggins; say too much, either of you, and the extra goes to the other player. The play is still scored for you.'],
   build(x) {
     m = x;
     const board = el('div'); board.id = 'pegboard'; buildBoard(board);
@@ -223,9 +274,15 @@ VSMatch({
     show = el('div'); show.id = 'show'; show.hidden = true; pill = el('div'); pill.id = 'count'; pill.hidden = true;
     bubble = el('div'); bubble.id = 'say'; bubble.setAttribute('aria-hidden', 'true'); tag = el('div'); tag.id = 'cribtag';
     mat.append(show, pill, bubble, tag); m.table.append(board, felt); measure();
+    opt = el('button', 'linkbtn'); opt.type = 'button'; opt.hidden = true; opt.onclick = () => toggleSelf(!m.state.state.want); opt.id = 'selfopt'; $('#center').append(opt);
     document.addEventListener('keydown', e => { if (e.key === 'Escape' && picked.length && !document.querySelector('dialog[open]')) { picked = []; draw(); m.hint(); } });
   },
-  sync(x, s, fresh) { m = x; if (fresh && rec) { clear(); rec = null; } pump(); },
+  sync(x, s, fresh) {
+    m = x; if (fresh && rec) { clear(); rec = null; }
+    const st = s.state;   // a room you have just opened starts the way you last played
+    if (fresh && s.me === 0 && !s.players[1] && st.hand === 1 && !st.disc[0] && !st.want && VS.store.get(PREF, false)) toggleSelf(true);
+    pump();
+  },
   layout() { measure(); draw(); },
   paint: () => {},
   busy: () => !!rec && (pumping || k < rec.log.length),
@@ -233,7 +290,7 @@ VSMatch({
   points: (_, x) => rec ? view().sc[x] : '',
   note(_, s, x) {
     if (!rec || s.finished || !s.players[x]) return '';
-    const t = [x === rec.dealer && 'dealer', acting(s, x) && (s.state.phase === 'discard' ? 'choosing' : 'to play'), !s.players[x].online && !isMe(x) && 'away'].filter(Boolean).join(' · ');
+    const t = [x === rec.dealer && 'dealer', acting(s, x) && (s.state.phase === 'discard' ? 'choosing' : s.state.phase === 'count' ? 'counting' : 'to play'), !s.players[x].online && !isMe(x) && 'away'].filter(Boolean).join(' · ');
     return t && cap(t);
   },
   status(_, s) {
@@ -243,21 +300,23 @@ VSMatch({
       if (!pumping && !rec.now && k === rec.log.length && m.playing()) return [el('span', '', `Hand ${rec.hand} is counted.`), button('Deal the next hand', () => { mark(m.state, rec.hand); pump(); })];
       return k ? line(rec.log[k - 1]) : 'Dealing';
     }
-    if (!m.playing()) return 'Spectating — ' + (st.phase === 'discard' ? 'they are choosing cards for the crib' : `${m.nameOf(st.turn)} to play, count ${st.count}`);
+    if (!m.playing()) return 'Spectating — ' + (st.phase === 'discard' ? 'they are choosing cards for the crib' : st.phase === 'count' ? 'they are counting their hands' : `${m.nameOf(st.turn)} to play, count ${st.count}`);
     const waiting = s.players[1 - me].online ? '' : ` ${r} is away; the match will keep.`;
     if (st.phase === 'discard') {
       if (st.disc[me]) return `Waiting for ${r} to choose.` + waiting;
       return [el('span', '', el('strong', '', 'Pick two cards'), ` for ${rec.dealer === me ? 'your' : r + '’s'} crib`), button(sending ? 'Sending' : 'Send to the crib', () => act({ d: picked.slice() }), picked.length !== 2 || sending)];
     }
+    if (st.phase === 'count') return st.turn === me ? [el('span', '', el('strong', '', 'Your count'), ' — enter the numbers above')] : `Waiting for ${r} to count.` + waiting;
     if (st.turn === me) return [el('span', '', el('strong', '', 'Your turn'), ` — the count is ${st.count}. ${picked.length ? 'Tap it again to play it.' : 'Tap a card to pick it.'}`)];
     return s.players[1 - me].online ? `${r} is thinking` : `${r} is away. The match will keep until they are back.`;
   },
   news(_, p, s) {
+    if (!!p.state.want !== !!s.state.want && s.match === p.match) return `Count your own is ${s.state.want ? 'on' : 'off'}` + (!!s.state.self === !!s.state.want || s.finished ? '' : ', from the next deal');
     if (s.me == null) return null;
     if (s.finished) return !p.finished && s.ended === 'resigned' && s.winner === s.me ? `${m.nameOf(1 - s.me)} resigned` : null;
     const mine = x => !!x.players[1] && (x.state.phase === 'discard' ? !x.state.disc[x.me] : x.state.turn === x.me);
     if (!mine(s) || (mine(p) && p.state.hand === s.state.hand)) return null;
-    return s.state.hand !== p.state.hand ? (document.hidden ? `Hand ${s.state.hand} is dealt` : null) : `${m.nameOf(1 - s.me)} played — your turn`;
+    return s.state.hand !== p.state.hand ? (document.hidden ? `Hand ${s.state.hand} is dealt` : null) : `${m.nameOf(1 - s.me)} ${s.state.phase === 'count' ? 'counted' : 'played'} — your turn`;
   },
   result(_, s) {
     const sc = s.state.scores, w = s.winner, l = sc[1 - w];
@@ -265,10 +324,12 @@ VSMatch({
   },
   side: { title: 'This hand', draw() {
     if (!rec) return [];
-    const head = el('p', 'empty', `Hand ${rec.hand} · ${isMe(rec.dealer) ? 'your' : m.nameOf(rec.dealer) + '’s'} crib`), list = el('ul', 'tally');
-    view().L.forEach(e => { if (e.n) list.append(el('li', '', el('span', '', `${isMe(e.s) ? 'You' : m.nameOf(e.s)} · ${e.t === 'play' ? e.why.join(', ') : e.t === 'end' ? e.why : e.t === 'cut' ? 'jack turned up' : e.k}`), el('b', '', '+' + e.n))); });
+    const head = el('p', 'empty', `Hand ${rec.hand} · ${isMe(rec.dealer) ? 'your' : m.nameOf(rec.dealer) + '’s'} crib${rec.now && m.state.state.self ? ' · counting your own' : ''}`), list = el('ul', 'tally');
+    const pts = e => e.t === 'claim' ? [[e.s, e.k, e.n], [1 - e.s, 'rival counted too high', e.over]] : e.t === 'judge' ? [[e.s, 'muggins', e.n], [e.o, 'rival called too high', e.back]]
+      : [[e.s, e.t === 'play' ? e.why.join(', ') : e.t === 'end' ? e.why : e.t === 'cut' ? 'jack turned up' : e.k, e.n]];
+    view().L.forEach(e => pts(e).forEach(([s, what, n]) => { if (n) list.append(el('li', '', el('span', '', `${isMe(s) ? 'You' : m.nameOf(s)} · ${what}`), el('b', '', '+' + n))); }));
     return list.children.length ? [head, list] : [head, el('p', 'empty', 'No points yet.')];
   } },
-  nums: t => [['Win rate', Math.round(t.w / t.played * 100) + '%'], ['Skunks', t.skunks], ['Biggest win', t.margin == null ? null : '+' + t.margin], ['Best hand', t.best], ['Average hand', t.hand], ['Average crib', t.crib], ['Pegged per deal', t.peg]],
+  nums: t => [['Win rate', Math.round(t.w / t.played * 100) + '%'], ['Skunks', t.skunks], ['Biggest win', t.margin == null ? null : '+' + t.margin], ['Best hand', t.best], ['Average hand', t.hand], ['Average crib', t.crib], ['Pegged per deal', t.peg], ['Taken on miscounts', t.mug || null]],
 });
 })();
