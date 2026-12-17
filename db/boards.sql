@@ -105,20 +105,139 @@ begin
     'line', coalesce((select jsonb_agg(distinct x) from unnest(line) x), '[]'::jsonb)));
 end $$;
 
+-- ---------- rules: Tilework (crossword tiles, 13 by 13) ----------
+-- Board: 169 characters row by row, '.' empty, 'A' a tile, 'a' a wild tile standing for A.
+-- Moves in: {"p": [[cell, letter], ...]} to play, {"x": "ABC"} to swap (empty to pass).
+create table if not exists public.wv_dict (word text primary key);   -- filled from an-array-of-english-words, 2 to 13 letters
+alter table public.wv_dict enable row level security;
+
+create or replace function public.wv_shuffle(p text)
+returns text language sql volatile set search_path to 'public' as $$
+  select coalesce(string_agg(c, '' order by random()), '') from regexp_split_to_table(p, '') c where c <> ''
+$$;
+
+create or replace function public.wv_tiles_init()
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
+declare bag text := wv_shuffle('EEEEEEEEEAAAAAAAIIIIIIOOOOOOUUUSSSSSRRRRRTTTTTNNNNNLLLLDDDGGGCCCMMPPPBBHHFYYWKVJQXZ??');
+begin
+  return jsonb_build_object('board', repeat('.', 169), 'racks', jsonb_build_array(substr(bag, 1, 7), substr(bag, 8, 7)), 'bag', substr(bag, 15),
+    'scores', '[0,0]'::jsonb, 'idle', 0, 'best', '[null,null]'::jsonb, 'sweeps', '[0,0]'::jsonb, 'adj', '[0,0]'::jsonb);
+end $$;
+
+create or replace function public.wv_tiles_apply(p_state jsonb, p_seat int, p_move jsonb)
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
+declare
+  vals int[] := array[1,4,3,2,1,5,3,4,1,9,5,2,3,1,1,3,10,1,1,1,2,5,5,7,4,8];
+  bonus text := '..W...l..L....l.....w...l......L...l..WL.lw.....w.........l.......w...l.l..L..l...l...l...l..L..l.l...w.......l.........w.....wl.LW..l...L......l...w.....l....L..l...W..';
+  old text := p_state->>'board'; b text := p_state->>'board'; racks text[]; rack text; bag text := p_state->>'bag';
+  sc int[]; sweeps int[]; best jsonb := p_state->'best'; idle int := (p_state->>'idle')::int; adj int[] := array[0, 0];
+  e jsonb; ch text; c int; at int; cells int[] := '{}'; n int; flat boolean; up boolean; step int; st int; k int; s int;
+  a int; z int; w text; sum_ int; mul int; v int; x text; words text[] := '{}'; bad text; score int := 0; rec jsonb; over boolean := false; give text;
+begin
+  select array_agg(q order by o) into racks from jsonb_array_elements_text(p_state->'racks') with ordinality t(q, o);
+  select array_agg(q::int order by o) into sc from jsonb_array_elements_text(p_state->'scores') with ordinality t(q, o);
+  select array_agg(q::int order by o) into sweeps from jsonb_array_elements_text(p_state->'sweeps') with ordinality t(q, o);
+  rack := racks[p_seat + 1];
+  if jsonb_typeof(p_move->'p') = 'array' then
+    n := jsonb_array_length(p_move->'p');
+    if n < 1 or n > 7 then raise exception 'bad move'; end if;
+    for e in select * from jsonb_array_elements(p_move->'p') loop
+      if jsonb_typeof(e) <> 'array' or (e->>0) !~ '^\d{1,3}$' or (e->>1) !~ '^[A-Za-z]$' or jsonb_array_length(e) <> 2 then raise exception 'bad move'; end if;
+      c := (e->>0)::int; ch := e->>1;
+      if c > 168 or substr(b, c + 1, 1) <> '.' then raise exception 'That square is taken'; end if;
+      at := strpos(rack, case when ch ~ '[a-z]' then '?' else ch end);
+      if at = 0 then raise exception 'bad move'; end if;
+      rack := overlay(rack placing '' from at for 1); b := overlay(b placing ch from c + 1 for 1); cells := cells || c;
+    end loop;
+    select array_agg(q order by q), bool_and(q / 13 = cells[1] / 13), bool_and(q % 13 = cells[1] % 13) into cells, flat, up from unnest(cells) q;
+    if not flat and not up then raise exception 'Tiles must go in one row or column'; end if;
+    step := case when flat then 1 else 13 end;
+    c := cells[1];
+    while c <= cells[n] loop
+      if substr(b, c + 1, 1) = '.' then raise exception 'No gaps between your tiles'; end if;
+      c := c + step;
+    end loop;
+    if old = repeat('.', 169) then
+      if not 84 = any(cells) then raise exception 'The first word must cover the center'; end if;
+      if n < 2 then raise exception 'The first word needs two letters'; end if;
+    elsif not exists (select 1 from unnest(cells) q where (q % 13 > 0 and substr(old, q, 1) <> '.') or (q % 13 < 12 and substr(old, q + 2, 1) <> '.')
+        or (q >= 13 and substr(old, q - 12, 1) <> '.') or (q < 156 and substr(old, q + 14, 1) <> '.')) then
+      raise exception 'Connect to a word on the board';
+    end if;
+    -- the line the tiles share, then the line crossing each tile
+    for k in 0..n loop
+      st := case when k = 0 then step else 14 - step end; c := cells[greatest(k, 1)];
+      a := case when st = 1 then c / 13 * 13 else c % 13 end; z := a + st * 12;
+      while c > a and substr(b, c - st + 1, 1) <> '.' loop c := c - st; end loop;
+      w := ''; sum_ := 0; mul := 1;
+      while c <= z loop
+        ch := substr(b, c + 1, 1); exit when ch = '.';
+        v := case when ch between 'A' and 'Z' and ch = upper(ch) then vals[ascii(ch) - 64] else 0 end;
+        if substr(old, c + 1, 1) = '.' then
+          x := substr(bonus, c + 1, 1);
+          if x = 'l' then v := v * 2; elsif x = 'L' then v := v * 3; elsif x = 'w' then mul := mul * 2; elsif x = 'W' then mul := mul * 3; end if;
+        end if;
+        w := w || ch; sum_ := sum_ + v; c := c + st;
+      end loop;
+      if length(w) > 1 then words := words || upper(w); score := score + sum_ * mul; end if;
+    end loop;
+    select string_agg(distinct q, ', ') into bad from unnest(words) q where not exists (select 1 from wv_dict d where d.word = lower(q));
+    if bad is not null then raise exception 'Not in the dictionary: %', bad; end if;
+    if n = 7 then score := score + 40; sweeps[p_seat + 1] := sweeps[p_seat + 1] + 1; end if;
+    sc[p_seat + 1] := sc[p_seat + 1] + score; idle := 0;
+    if score > coalesce((best->p_seat->>'s')::int, -1) then best := jsonb_set(best, array[p_seat::text], jsonb_build_object('w', words[1], 's', score)); end if;
+    rec := jsonb_build_object('p', p_move->'p', 'w', to_jsonb(words), 's', score);
+    k := 7 - length(rack); rack := rack || substr(bag, 1, k); bag := substr(bag, k + 1);
+  elsif jsonb_typeof(p_move->'x') = 'string' then
+    -- swap: the new tiles are drawn before the old ones go back. An empty swap is a pass.
+    give := p_move->>'x'; n := length(give);
+    if n > 7 or n > length(bag) then raise exception 'Not enough tiles left in the bag'; end if;
+    for s in 1..n loop
+      at := strpos(rack, substr(give, s, 1)); if at = 0 then raise exception 'bad move'; end if;
+      rack := overlay(rack placing '' from at for 1);
+    end loop;
+    rack := rack || substr(bag, 1, n); bag := case when n > 0 then wv_shuffle(substr(bag, n + 1) || give) else bag end;
+    idle := idle + 1; rec := jsonb_build_object('x', n);
+  else raise exception 'bad move';
+  end if;
+  racks[p_seat + 1] := rack;
+  -- over when someone runs out with the bag empty, or after four turns in a row without a word
+  if rack = '' or idle >= 4 then
+    over := true;
+    for s in 1..2 loop
+      select -coalesce(sum(vals[ascii(q) - 64]), 0) into v from regexp_split_to_table(racks[s], '') q where q between 'A' and 'Z';
+      adj[s] := v; sc[s] := sc[s] + v;
+    end loop;
+  end if;
+  return jsonb_build_object('turn', 1 - p_seat, 'over', over, 'move', rec, 'state', jsonb_build_object('board', b, 'racks', to_jsonb(racks), 'bag', bag,
+    'scores', to_jsonb(sc), 'idle', idle, 'best', best, 'sweeps', to_jsonb(sweeps), 'adj', to_jsonb(adj)));
+end $$;
+
+-- What one seat may see of a match. Tilework hides the bag and the rival's tiles until the match is over.
+create or replace function public.wv_b_view(p_game text, p_state jsonb, p_seat int, p_finished boolean)
+returns jsonb language sql immutable set search_path to 'public' as $$
+  select case when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
+    'bag', length(p_state->>'bag'), 'held', jsonb_build_array(length(p_state->'racks'->>0), length(p_state->'racks'->>1)),
+    'rack', case when p_seat is not null then p_state->'racks'->>p_seat end,
+    'racks', case when p_finished then p_state->'racks' end) end
+$$;
+
 -- ---------- per-game dispatch: add a branch here for each new game ----------
 create or replace function public.wv_b_init(p_game text)
-returns jsonb language plpgsql immutable set search_path to 'public' as $$
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
 begin
   if p_game = 'mancala' then
     return '{"board":[4,4,4,4,4,4,0,4,4,4,4,4,4,0],"cap":[0,0],"extra":[0,0]}'::jsonb;
   elsif p_game = 'four' then
     return jsonb_build_object('board', to_jsonb(array_fill(-1, array[42])), 'won', '[0,0]'::jsonb, 'line', '[]'::jsonb, 'dir', null);
+  elsif p_game = 'tiles' then return wv_tiles_init();
   end if;
   raise exception 'unknown game';
 end $$;
 create or replace function public.wv_b_apply(p_game text, p_state jsonb, p_seat int, p_move jsonb)
-returns jsonb language plpgsql immutable set search_path to 'public' as $$
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
 begin
+  if p_game = 'tiles' then return wv_tiles_apply(p_state, p_seat, p_move); end if;
   if p_game in ('mancala', 'four') then
     if jsonb_typeof(p_move) is distinct from 'number' or p_move::text !~ '^\d{1,2}$' then raise exception 'bad move'; end if;
     if p_game = 'four' then return wv_four_apply(p_state, p_seat, p_move::text::int); end if;
@@ -131,6 +250,7 @@ returns int[] language sql immutable set search_path to 'public' as $$
   select case p_game
     when 'mancala' then array[(p_state#>>'{board,6}')::int, (p_state#>>'{board,13}')::int]
     when 'four' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
+    when 'tiles' then array[(p_state#>>'{scores,0}')::int, (p_state#>>'{scores,1}')::int]
     else array[0,0] end
 $$;
 create or replace function public.wv_b_detail(p_game text, p_state jsonb, p_seat int)
@@ -139,6 +259,7 @@ returns jsonb language sql immutable set search_path to 'public' as $$
     when 'mancala' then jsonb_build_object('cap', p_state->'cap'->p_seat, 'extra', p_state->'extra'->p_seat)
     when 'four' then jsonb_build_object('dir', p_state->'dir',
       'discs', (select count(*) from jsonb_array_elements_text(p_state->'board') x where x = p_seat::text))
+    when 'tiles' then jsonb_build_object('best', p_state->'best'->p_seat, 'sweeps', p_state->'sweeps'->p_seat)
     else '{}'::jsonb end
 $$;
 
@@ -175,6 +296,12 @@ returns jsonb language sql stable security definer set search_path to 'public' a
       'h', count(*) filter (where outcome = 'w' and detail->>'dir' = 'h'),
       'v', count(*) filter (where outcome = 'w' and detail->>'dir' = 'v'),
       'd', count(*) filter (where outcome = 'w' and detail->>'dir' = 'd'))
+    when 'tiles' then jsonb_build_object(
+      'avg', round(avg(score) filter (where detail->>'ended' = 'played')),
+      'high', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
+      'sweeps', coalesce(sum((detail->>'sweeps')::int), 0),
+      'best', (select x.detail->'best' from wv_b_results x where x.player_id = p_pid and x.game = p_game
+        order by (x.detail#>>'{best,s}')::int desc nulls last limit 1))
     else '{}'::jsonb end
   from wv_b_results where player_id = p_pid and game = p_game
 $$;
@@ -189,7 +316,7 @@ begin
   seat := case when p_pid = r.p0 then 0 when p_pid = r.p1 then 1 end;
   rival := case seat when 0 then r.p1 when 1 then r.p0 end;
   return jsonb_build_object('code', r.code, 'game', r.game, 'match', r.match_no, 'me', seat, 'first', r.first, 'turn', r.turn,
-    'state', r.state, 'moves', r.moves, 'finished', r.finished, 'winner', r.winner, 'ended', r.ended,
+    'state', wv_b_view(r.game, r.state, seat, r.finished), 'moves', r.moves, 'finished', r.finished, 'winner', r.winner, 'ended', r.ended,
     'players', jsonb_build_array(
       (select jsonb_build_object('name', name, 'online', r.seen0 > now() - interval '75 seconds') from wv_players where id = r.p0),
       (select jsonb_build_object('name', name, 'online', r.seen1 > now() - interval '75 seconds') from wv_players where id = r.p1)),
@@ -268,7 +395,7 @@ begin
   if jsonb_array_length(r.moves) <> p_n then raise exception 'out of sync'; end if;
   if r.turn <> seat then raise exception 'not your turn'; end if;
   res := wv_b_apply(r.game, r.state, seat, p_move);
-  update wv_b_rooms set state = res->'state', turn = (res->>'turn')::int, moves = moves || jsonb_build_array(p_move), updated_at = now(),
+  update wv_b_rooms set state = res->'state', turn = (res->>'turn')::int, moves = moves || jsonb_build_array(coalesce(res->'move', p_move)), updated_at = now(),
     seen0 = case when seat = 0 then now() else seen0 end, seen1 = case when seat = 1 then now() else seen1 end where code = p_code;
   if (res->>'over')::boolean then
     sc := wv_b_scores(r.game, res->'state');
@@ -343,6 +470,7 @@ begin
          from wv_results where player_id = pid group by 1) h), '{}'::jsonb)) from wv_results where player_id = pid),
     'mancala', wv_b_totals(pid, 'mancala'),
     'four', wv_b_totals(pid, 'four'),
+    'tiles', wv_b_totals(pid, 'tiles'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,
@@ -359,7 +487,8 @@ begin
 end $$;
 
 -- Only the public API is callable from the browser.
-revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
+revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_shuffle(text), public.wv_tiles_init(),
+  public.wv_tiles_apply(jsonb,int,jsonb), public.wv_b_view(text,jsonb,int,boolean), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;
 grant execute on function public.wv_b_create(uuid,text), public.wv_b_join(uuid,text), public.wv_b_state(uuid,text),

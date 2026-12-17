@@ -7,7 +7,11 @@
 //   play(m, s, i)             animate move s.moves[i] from the position before it; return false if it cannot
 //   same(m, s)                does the board show exactly state s?
 //   reset(m, s)               clear the old match away and set up s, animated
-//   local(m, s, move)         your own move applied to s: { state, turn, over }, or null if not allowed
+//   local(m, s, move)         your own move applied to s: { state, turn, over }, or null if not allowed.
+//                             Leave it out when only the server can judge a move; the board then waits for the answer.
+//   points(m, seat)           running score to show beside a player's name (optional)
+//   news(m, s)                describes the rival's latest move for the nudge (optional)
+//   side                      { title, draw(m, s) } for an extra panel beside the board (optional)
 //   paint(m, ready)           refresh highlights; ready is true when the player may move
 //   layout(m)                 reposition after a resize (optional)
 //   result(m, s)              headline for a finished match
@@ -49,12 +53,13 @@ document.body.insertAdjacentHTML('afterbegin', `
   </header>
   <div class="layout">
     <section id="center">
-      <div class="plate" id="plateTop"><span class="who"></span><span class="note"></span></div>
+      <div class="plate" id="plateTop"><span class="who"></span><span class="note"></span><b class="pts"></b></div>
       <div id="table"></div>
-      <div class="plate" id="plateBot"><span class="who"></span><span class="note"></span></div>
+      <div class="plate" id="plateBot"><span class="who"></span><span class="note"></span><b class="pts"></b></div>
       <div id="status" role="status" aria-live="polite"></div>
     </section>
     <aside id="record">
+      ${cfg.side ? `<section class="panel"><h2>${cfg.side.title}</h2><div id="side"></div></section>` : ''}
       <section class="panel"><h2>Head to head</h2><div id="h2h"></div></section>
       <section class="panel" id="minePanel"><h2>Your ${game.name}</h2><div id="mine"></div></section>
       <section class="panel"><h2>How to play</h2><ul class="rules">${cfg.rules.map(r => `<li>${r}</li>`).join('')}</ul>
@@ -92,7 +97,7 @@ function notify(p, s) {
   if (!p.players[1] && s.players[1]) { if (s.me !== 1) toast(`${m.nameOf(1)} joined — ${first}`); if (settings.nudge) VS.blip(); }
   else if (s.match > p.match) toast(`Match ${s.match} — ${first}`);
   else if (s.me != null && p.turn !== s.me && s.moves.length > p.moves.length && (s.finished || s.turn === s.me) && settings.nudge) {
-    if (!s.finished) toast(`${m.nameOf(1 - s.me)} played — your move`, 'nudge');
+    if (!s.finished) toast(`${cfg.news ? cfg.news(m, s) : m.nameOf(1 - s.me) + ' played'} — your move`, 'nudge');
     VS.blip();
     if (document.hidden) document.title = (s.finished ? '● Match over' : '● Your move') + ` · ${game.name}`;
     if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(40);
@@ -125,10 +130,9 @@ async function run() {
 async function move(x) {
   if (latest && !latest.players[1]) return toast('Waiting for someone to join first');
   if (!m.ready()) return;
-  const s = latest, r = cfg.local(m, s, x); if (!r) return;
+  const s = latest, r = cfg.local && cfg.local(m, s, x); if (cfg.local && !r) return;
   sending = true;
-  latest = { ...s, moves: [...s.moves, x], state: r.state, turn: r.over ? -1 : r.turn };
-  run();
+  if (r) { latest = { ...s, moves: [...s.moves, x], state: r.state, turn: r.over ? -1 : r.turn }; run(); } else paint();
   try {
     const n = await rpc('wv_b_move', { p_secret: who.player.secret, p_code: code, p_match: s.match, p_n: s.moves.length, p_move: x });
     sending = false; accept(n); poke();
@@ -161,10 +165,12 @@ function paint() {
     const p = $(sel), pl = s.players[x], on = !!pl && pl.online, turn = !s.finished && !!s.players[1] && s.turn === x;
     p.dataset.seat = x; p.classList.toggle('on', on); p.classList.toggle('turn', turn);
     p.querySelector('.who').textContent = !pl ? 'Waiting for a rival' : m.playing() && x === mine ? `${pl.name} (you)` : pl.name;
+    p.querySelector('.pts').textContent = cfg.points && shown && pl ? cfg.points(m, x) : '';
     p.querySelector('.note').textContent = !pl ? '' : turn ? 'To move' : on ? '' : 'Away';
   });
   status(s, mine);
   if (!running) record(s, mine);
+  if (cfg.side && shown) swap($('#side'), cfg.side.draw(m, s));
   $('#resign').hidden = !(m.playing() && !s.finished && s.players[1]);
 }
 function status(s, mine) {

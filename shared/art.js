@@ -22,4 +22,14 @@ window.VS_ART = {
     rows.forEach((r, y) => [...r].forEach((k, x) => { const cx = 73 + x * 29, cy = 25 + y * 29.3; o += `<circle cx="${cx}" cy="${cy}" r="11.5" fill="${c[k]}"/>` + (k === 'a' ? `<circle cx="${cx}" cy="${cy}" r="4.5" fill="none" stroke="#fff9" stroke-width="2"/>` : k === 'b' ? `<circle cx="${cx}" cy="${cy}" r="3" fill="#4a1f00aa"/>` : ''); }));
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  tiles: (() => {
+    const at = { '2,1': 'W', '3,1': 'O', '4,1': 'R', '5,1': 'D', '6,1': 'Y', '5,2': 'U', '5,3': 'E', '5,4': 'L', '6,3': 'A', '7,3': 'S', '8,3': 'Y' }, own = '5,2 5,3 5,4', k = { '1,3': '#3f62c4', '3,3': '#b0567a', '8,1': '#b5532a', '7,0': '#2f7f96', '2,4': '#2f7f96', '9,4': '#b0567a', '0,0': '#b5532a' };
+    let o = '<rect x="26" y="8" width="268" height="128" rx="12" fill="#0c272b"/><rect x="26" y="4" width="268" height="128" rx="12" fill="#143b40"/>';
+    for (let y = 0; y < 5; y++) for (let x = 0; x < 10; x++) {
+      const i = x + ',' + y, X = 35 + x * 25, Y = 6.5 + y * 25, ch = at[i];
+      o += `<rect x="${X}" y="${Y}" width="23.5" height="23.5" rx="4" fill="${ch ? (own.includes(i) ? '#6d5cff' : '#ff9a3d') : k[i] || '#1d4f54'}"/>`;
+      if (ch) o += `<rect x="${X}" y="${Y}" width="23.5" height="21" rx="4" fill="#f4f1ea"/><text x="${X + 11.7}" y="${Y + 16.5}" text-anchor="middle" font-family="Segoe UI,Arial,sans-serif" font-weight="900" font-size="16" fill="#202338">${ch}</text>`;
+    }
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
+  })(),
 };

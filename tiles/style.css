@@ -1,0 +1,48 @@
+/* --c is one board cell, --r one tile in your hand, --s the cell size a given tile is drawn for. */
+#table{--c:clamp(24px,min((100vw - 34px)/13,(100vh - 440px)/13),46px);--r:clamp(40px,min((100vw - 70px)/7,7vh),54px);display:grid;justify-items:center;gap:12px;--a:#6d5cff;--b:#ff9a3d}
+#board{display:grid;grid-template-columns:repeat(13,var(--c));padding:5px;border-radius:14px;background:#143b40;box-shadow:0 5px 0 #0c272b,0 16px 36px #0008;touch-action:manipulation}
+.cell{position:relative;width:var(--c);height:var(--c);border:0;padding:0;background:#1d4f54;box-shadow:inset 0 0 0 1px #143b40;border-radius:5px;display:grid;place-items:center;cursor:default;color:#fff;font-size:clamp(9px,calc(var(--c)*.3),13px);font-weight:800;line-height:1}
+.cell[data-k=l]{background:#2f7f96}.cell[data-k=L]{background:#3f62c4}.cell[data-k=w]{background:#b0567a}.cell[data-k=W]{background:#b5532a}
+.cell.mid{font-size:calc(var(--c)*.55);color:#8fc4c4}
+.cell.aim{box-shadow:inset 0 0 0 3px #fff}
+.cell .arrow{position:absolute;inset:0;display:grid;place-items:center;background:#0c272b;border-radius:5px;font-size:calc(var(--c)*.5);box-shadow:inset 0 0 0 2px #fff}
+.cell:focus-visible{outline:3px solid #b9afff;outline-offset:-2px;z-index:2}
+
+.tile{--s:var(--c);position:relative;width:calc(var(--s) - 2px);height:calc(var(--s) - 2px);border-radius:calc(var(--s)*.16);background:#f4f1ea;color:#202338;display:grid;place-items:center;font-weight:900;font-size:calc(var(--s)*.56);line-height:1;box-shadow:inset 0 calc(var(--s)*-.1) 0 var(--k,#cfc8b8);padding-bottom:calc(var(--s)*.07);user-select:none;-webkit-user-select:none}
+.tile i{position:absolute;right:8%;bottom:13%;font-size:calc(var(--s)*.23);font-style:normal;font-weight:700;color:#5d6078}
+.tile.s0{--k:var(--a)}.tile.s1{--k:var(--b)}
+.tile.wild{color:#8a3b6b}
+.cell .tile{position:absolute;left:1px;top:1px}
+.tile.mine{cursor:grab;touch-action:none}
+.cell .tile.mine{background:#fff3b8}
+.tile.last{animation:last 1.6s ease-out}
+@keyframes last{0%,60%{background:#ffe27a}}
+.tile.sel{outline:3px solid var(--accent);outline-offset:1px;translate:0 -6px}
+.tile.give{outline:3px solid var(--accent2);outline-offset:1px;translate:0 6px}
+.tile.lifted{opacity:.25}
+#fx .tile{position:absolute;left:0;top:0}
+
+#rack{display:flex;gap:5px;min-height:calc(var(--r) + 14px);min-width:calc(var(--r)*7 + 32px);align-items:center;justify-content:center;padding:6px;border-radius:14px;background:var(--panel);border:1px solid var(--line)}
+#rack .tile{--s:var(--r)}
+#say{min-height:20px;margin:-4px 0;color:var(--muted);font-size:14px;text-align:center}#say b{color:var(--text)}
+#acts{display:flex;gap:8px;justify-content:center;align-items:center;flex-wrap:wrap}
+#acts .btn{padding:10px 14px}#acts .primary{min-width:104px}
+#bag{color:var(--muted);font-size:13px;white-space:nowrap}
+.pop{position:absolute;z-index:5;left:50%;top:50%;transform:translate(-50%,-50%);background:#f1effa;color:#15162a;border-radius:99px;font-weight:900;font-size:17px;padding:6px 12px;pointer-events:none;box-shadow:0 6px 20px #0009}
+#wild .grid{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;margin-top:14px}#wild .grid button{padding:10px 0}
+
+.plate .who:after{content:"";order:-1;width:18px;height:18px;border-radius:5px;flex:none}
+.plate[data-seat="0"] .who:after{background:#6d5cff}.plate[data-seat="1"] .who:after{background:#ff9a3d}
+#side{max-height:210px;overflow:auto}
+.hist{display:grid;grid-template-columns:8px 1fr auto;gap:6px 9px;font-size:14px;align-items:center}
+.hist i{width:8px;height:8px;border-radius:3px;background:#6d5cff}.hist i.s1{background:#ff9a3d}
+.hist span{color:var(--muted);overflow-wrap:anywhere}.hist span b{color:var(--text)}.hist>b{text-align:right}
+#side .allgames{margin:0 0 10px}
+.key{display:inline-block;border-radius:4px;padding:1px 5px;font-size:12px;font-weight:800;color:#fff}
+.key.l{background:#2f7f96}.key.L{background:#3f62c4}.key.w{background:#b0567a}.key.W{background:#b5532a}
+#center{width:min(100%,640px);margin:0 auto}
+#status{min-height:54px}
+.layout{grid-template-columns:minmax(0,640px) 290px}
+@media (max-width:1060px){.layout{grid-template-columns:minmax(0,820px)}}
+@media (max-width:640px){#table{gap:9px}#acts{gap:6px}#acts .btn{padding:10px 11px}#acts .primary{min-width:92px}#status{min-height:48px}}
+@media (prefers-reduced-motion:reduce){.tile.last{animation:none}}

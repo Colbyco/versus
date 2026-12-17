@@ -28,6 +28,10 @@ const panels = {
     if (!f.played) return [el('p', 'empty', 'No finished matches yet.')];
     return [VS.form(f.form), nums([['Matches', f.played], ['Win rate', Math.round(f.w / f.played * 100) + '%'], ['Quickest win', f.fastest == null ? null : f.fastest + ' discs'], ['Won across', f.h], ['Won straight up', f.v], ['Won on a diagonal', f.d]])];
   },
+  tiles(t) {
+    if (!t.played) return [el('p', 'empty', 'No finished matches yet.')];
+    return [VS.form(t.form), nums([['Matches', t.played], ['Win rate', Math.round(t.w / t.played * 100) + '%'], ['Average score', t.avg], ['High score', t.high], ['Biggest win', t.margin == null ? null : '+' + t.margin], ['Best word', t.best ? `${t.best.w} ${t.best.s}` : null], ['All-seven plays', t.sweeps]])];
+  },
 };
 const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : r.game === 'four' ? (r.outcome === 't' ? 'Board full' : `${r.detail.discs} discs`) : `${r.score}–${r.opp_score}`;
 const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });

@@ -6,6 +6,7 @@
 .plate .who:before{content:"";width:9px;height:9px;border-radius:50%;background:#565a78;flex:none}
 .plate.on .who:before{background:var(--hit)}
 .plate .note{font-size:13px;margin-left:auto;white-space:nowrap}
+.plate .pts{font-size:20px;line-height:1;color:var(--text);font-variant-numeric:tabular-nums}.plate .pts:empty{display:none}
 .plate.turn{background:#231f45;color:var(--text)}
 
 #status{min-height:74px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;text-align:center;color:var(--muted)}
