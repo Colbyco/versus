@@ -14,7 +14,9 @@ create table if not exists public.wv_b_rooms (
   moves jsonb not null default '[]'::jsonb,
   finished boolean not null default false,
   winner int,               -- 0 / 1, or null for a tie (when finished)
-  ended text,               -- 'played' or 'resigned'
+  ended text,               -- 'played', 'resigned' or 'agreed'
+  offer int,                -- the seat with a draw offer on the table
+  offered int[] not null default '{-9,-9}',   -- how many moves had been made when each seat last offered
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
@@ -216,7 +218,7 @@ end $$;
 -- What one seat may see of a match. Tilework hides the bag and the rival's tiles until the match is over.
 create or replace function public.wv_b_view(p_game text, p_state jsonb, p_seat int, p_finished boolean)
 returns jsonb language sql immutable set search_path to 'public' as $$
-  select case when p_game = 'checkers' then p_state - 'seen' when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
+  select case when p_game in ('checkers', 'chess') then p_state - 'seen' when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
     'bag', length(p_state->>'bag'), 'held', jsonb_build_array(length(p_state->'racks'->>0), length(p_state->'racks'->>1)),
     'rack', case when p_seat is not null then p_state->'racks'->>p_seat end,
     'racks', case when p_finished then p_state->'racks' end) end
@@ -289,6 +291,147 @@ begin
     'kings', to_jsonb(kings), 'best', to_jsonb(best), 'idle', idle, 'seen', seen, 'why', why));
 end $$;
 
+-- ---------- rules: Chess ----------
+-- Board: 64 characters row by row from White's side (a1 = 0, h8 = 63), '.' empty, capitals White, small letters Black. Whoever moves first is White.
+-- A move is [from, to], plus "q", "r", "b" or "n" when a pawn reaches the far side. Mirrors chess/engine.js.
+-- wv_chess_hit: is square k attacked by that side?
+create or replace function public.wv_chess_hit(b text, k int, p_white boolean)
+returns boolean language plpgsql immutable set search_path to 'public' as $$
+declare r int := k / 8; f int := k % 8; y int; x int; i int; n int; p text; own text := case when p_white then 'KQRBNP' else 'kqrbnp' end;
+  dy int[] := array[1,-1,0,0,1,1,-1,-1, 1,2,2,1,-1,-2,-2,-1]; dx int[] := array[0,0,1,-1,1,-1,1,-1, 2,1,-1,-2,-2,-1,1,2];
+begin
+  y := r + case when p_white then -1 else 1 end;
+  if y between 0 and 7 then
+    if f > 0 and substr(b, y * 8 + f, 1) = substr(own, 6, 1) then return true; end if;
+    if f < 7 and substr(b, y * 8 + f + 2, 1) = substr(own, 6, 1) then return true; end if;
+  end if;
+  for i in 1..16 loop
+    for n in 1..(case when i > 8 then 1 else 7 end) loop
+      y := r + dy[i] * n; x := f + dx[i] * n;
+      exit when y not between 0 and 7 or x not between 0 and 7;
+      p := substr(b, y * 8 + x + 1, 1);
+      continue when p = '.';
+      exit when strpos(own, p) = 0;
+      p := lower(p);
+      if i > 8 then if p = 'n' then return true; end if;
+      elsif p = 'q' or (n = 1 and p = 'k') or p = (case when i < 5 then 'r' else 'b' end) then return true;
+      end if;
+      exit;
+    end loop;
+  end loop;
+  return false;
+end $$;
+
+-- The board after a move, including a pawn taken in passing and the rook's half of castling.
+create or replace function public.wv_chess_shift(b text, a int, z int, p_ep int)
+returns text language plpgsql immutable set search_path to 'public' as $$
+declare p text := substr(b, a + 1, 1); n text; c int;
+begin
+  n := overlay(overlay(b placing '.' from a + 1 for 1) placing p from z + 1 for 1);
+  if lower(p) = 'p' and z = p_ep then n := overlay(n placing '.' from (a / 8) * 8 + z % 8 + 1 for 1); end if;
+  if lower(p) = 'k' and abs(z - a) = 2 then
+    c := case when z > a then z + 1 else z - 2 end;
+    n := overlay(overlay(n placing '.' from c + 1 for 1) placing substr(b, c + 1, 1) from (a + z) / 2 + 1 for 1);
+  end if;
+  return n;
+end $$;
+
+-- Legal moves for a side, or just for its piece on p_only. p_one stops at the first one found.
+create or replace function public.wv_chess_moves(b text, p_cas text, p_ep int, p_white boolean, p_only int default null, p_one boolean default false)
+returns table(src int, dst int) language plpgsql immutable set search_path to 'public' as $$
+declare c int; r int; f int; d int; i int; n int; k int; y int; x int; z int; p text; q text; nb text; tg int[];
+  own text := case when p_white then 'KQRBNP' else 'kqrbnp' end; foe text := case when p_white then 'kqrbnp' else 'KQRBNP' end;
+  dy int[] := array[1,-1,0,0,1,1,-1,-1, 1,2,2,1,-1,-2,-2,-1]; dx int[] := array[0,0,1,-1,1,-1,1,-1, 2,1,-1,-2,-2,-1,1,2];
+begin
+  for c in 0..63 loop
+    p := substr(b, c + 1, 1);
+    continue when p = '.' or strpos(own, p) = 0 or (p_only is not null and c <> p_only);
+    r := c / 8; f := c % 8; p := lower(p); tg := '{}';
+    if p = 'p' then
+      d := case when p_white then 1 else -1 end;
+      if r + d between 0 and 7 then
+        k := c + d * 8;
+        if substr(b, k + 1, 1) = '.' then
+          tg := tg || k;
+          if r = (case when p_white then 1 else 6 end) and substr(b, k + d * 8 + 1, 1) = '.' then tg := tg || (k + d * 8); end if;
+        end if;
+        foreach x in array array[-1, 1] loop
+          continue when f + x not between 0 and 7;
+          q := substr(b, k + x + 1, 1);
+          if (q <> '.' and strpos(foe, q) > 0) or k + x = p_ep then tg := tg || (k + x); end if;
+        end loop;
+      end if;
+    else
+      for i in 1..16 loop
+        continue when (p = 'n') <> (i > 8) or (p = 'r' and i > 4) or (p = 'b' and i < 5);
+        for n in 1..(case when p in ('k', 'n') then 1 else 7 end) loop
+          y := r + dy[i] * n; x := f + dx[i] * n;
+          exit when y not between 0 and 7 or x not between 0 and 7;
+          q := substr(b, y * 8 + x + 1, 1);
+          exit when q <> '.' and strpos(own, q) > 0;
+          tg := tg || (y * 8 + x);
+          exit when q <> '.';
+        end loop;
+      end loop;
+      -- castling: not out of, through or into check
+      if p = 'k' and strpos(p_cas, case when p_white then 'K' else 'k' end) > 0 and substr(b, c + 2, 2) = '..'
+        and not wv_chess_hit(b, c, not p_white) and not wv_chess_hit(b, c + 1, not p_white) then tg := tg || (c + 2); end if;
+      if p = 'k' and strpos(p_cas, case when p_white then 'Q' else 'q' end) > 0 and substr(b, c - 2, 3) = '...'
+        and not wv_chess_hit(b, c, not p_white) and not wv_chess_hit(b, c - 1, not p_white) then tg := tg || (c - 2); end if;
+    end if;
+    foreach z in array tg loop
+      nb := wv_chess_shift(b, c, z, p_ep);
+      if not wv_chess_hit(nb, strpos(nb, substr(own, 1, 1)) - 1, not p_white) then
+        src := c; dst := z; return next;
+        if p_one then return; end if;
+      end if;
+    end loop;
+  end loop;
+end $$;
+
+create or replace function public.wv_chess_apply(p_state jsonb, p_seat int, p_move jsonb)
+returns jsonb language plpgsql immutable set search_path to 'public' as $$
+declare b text := p_state->>'board'; cas text := p_state->>'cas'; ep int := (p_state->>'ep')::int; half int := (p_state->>'half')::int; seen jsonb := p_state->'seen';
+  first int := coalesce((p_state->>'white')::int, p_seat); wh boolean := first = p_seat; a int; z int; pro text; p text; nb text; nep int; pawn boolean; taken boolean;
+  chk boolean; cnt int; k text; rest text; won int[] := array[0, 0]; promo jsonb := p_state->'promo'; why text;
+begin
+  if jsonb_typeof(p_move) is distinct from 'array' or p_move::text !~ '^\[\d{1,2}, ?\d{1,2}(, ?"[qrbn]")?\]$' then raise exception 'bad move'; end if;
+  a := (p_move->>0)::int; z := (p_move->>1)::int; pro := p_move->>2;
+  if a > 63 or z > 63 or not exists (select 1 from wv_chess_moves(b, cas, ep, wh, a) m where m.dst = z) then raise exception 'bad move'; end if;
+  p := substr(b, a + 1, 1); pawn := lower(p) = 'p';
+  if (pawn and (z > 55 or z < 8)) <> (pro is not null) then raise exception 'bad move'; end if;
+  taken := substr(b, z + 1, 1) <> '.' or (pawn and z is not distinct from ep);
+  nb := wv_chess_shift(b, a, z, ep);
+  if pro is not null then
+    nb := overlay(nb placing case when wh then upper(pro) else pro end from z + 1 for 1);
+    promo := jsonb_set(promo, array[p_seat::text], to_jsonb((promo->>p_seat)::int + 1));
+  end if;
+  -- moving a king or rook, or losing a rook, ends castling on that side
+  if 4 in (a, z) then cas := translate(cas, 'KQ', ''); end if;
+  if 60 in (a, z) then cas := translate(cas, 'kq', ''); end if;
+  if 0 in (a, z) then cas := replace(cas, 'Q', ''); end if;
+  if 7 in (a, z) then cas := replace(cas, 'K', ''); end if;
+  if 56 in (a, z) then cas := replace(cas, 'q', ''); end if;
+  if 63 in (a, z) then cas := replace(cas, 'k', ''); end if;
+  if pawn and abs(z - a) = 16 then   -- remembered only if a rival pawn can really take it
+    nep := (a + z) / 2;
+    if not exists (select 1 from wv_chess_moves(nb, cas, nep, not wh) m where m.dst = nep and lower(substr(nb, m.src + 1, 1)) = 'p') then nep := null; end if;
+  end if;
+  if pawn or taken then half := 0; seen := '{}'::jsonb; else half := half + 1; end if;
+  k := nb || cas || coalesce(nep::text, '-') || p_seat;
+  cnt := coalesce((seen->>k)::int, 0) + 1; seen := seen || jsonb_build_object(k, cnt);
+  chk := wv_chess_hit(nb, strpos(nb, case when wh then 'k' else 'K' end) - 1, wh);
+  rest := regexp_replace(lower(nb), '[.k]', '', 'g');
+  if not exists (select 1 from wv_chess_moves(nb, cas, nep, not wh, null, true)) then
+    if chk then why := 'mate'; won[p_seat + 1] := 1; else why := 'stale'; end if;
+  elsif rest in ('', 'n') or (rest ~ '^b+$' and (select count(distinct (g / 8 + g) % 2) from generate_series(0, 63) g where lower(substr(nb, g + 1, 1)) = 'b') = 1) then why := 'material';
+  elsif cnt >= 3 then why := 'repeat';
+  elsif half >= 100 then why := 'fifty';
+  end if;
+  return jsonb_build_object('turn', 1 - p_seat, 'over', why is not null, 'state', jsonb_build_object('board', nb, 'cas', cas, 'ep', nep, 'half', half,
+    'ply', (p_state->>'ply')::int + 1, 'white', first, 'check', chk, 'won', to_jsonb(won), 'promo', promo, 'seen', seen, 'why', why));
+end $$;
+
 -- ---------- per-game dispatch: add a branch here for each new game ----------
 create or replace function public.wv_b_init(p_game text)
 returns jsonb language plpgsql volatile set search_path to 'public' as $$
@@ -300,6 +443,9 @@ begin
   elsif p_game = 'checkers' then
     return jsonb_build_object('board', 'a.a.a.a..a.a.a.aa.a.a.a..................b.b.b.bb.b.b.b..b.b.b.b', 'won', '[0,0]'::jsonb, 'kings', '[0,0]'::jsonb,
       'best', '[0,0]'::jsonb, 'idle', 0, 'seen', '{}'::jsonb, 'why', null);
+  elsif p_game = 'chess' then
+    return jsonb_build_object('board', 'RNBQKBNRPPPPPPPP................................pppppppprnbqkbnr', 'cas', 'KQkq', 'ep', null, 'half', 0, 'ply', 0,
+      'white', null, 'check', false, 'won', '[0,0]'::jsonb, 'promo', '[0,0]'::jsonb, 'seen', '{}'::jsonb, 'why', null);
   elsif p_game = 'tiles' then return wv_tiles_init();
   end if;
   raise exception 'unknown game';
@@ -308,6 +454,7 @@ create or replace function public.wv_b_apply(p_game text, p_state jsonb, p_seat 
 returns jsonb language plpgsql volatile set search_path to 'public' as $$
 begin
   if p_game = 'checkers' then return wv_checkers_apply(p_state, p_seat, p_move); end if;
+  if p_game = 'chess' then return wv_chess_apply(p_state, p_seat, p_move); end if;
   if p_game = 'tiles' then return wv_tiles_apply(p_state, p_seat, p_move); end if;
   if p_game in ('mancala', 'four') then
     if jsonb_typeof(p_move) is distinct from 'number' or p_move::text !~ '^\d{1,2}$' then raise exception 'bad move'; end if;
@@ -321,6 +468,7 @@ returns int[] language sql immutable set search_path to 'public' as $$
   select case p_game
     when 'mancala' then array[(p_state#>>'{board,6}')::int, (p_state#>>'{board,13}')::int]
     when 'checkers' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
+    when 'chess' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
     when 'four' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
     when 'tiles' then array[(p_state#>>'{scores,0}')::int, (p_state#>>'{scores,1}')::int]
     else array[0,0] end
@@ -334,6 +482,7 @@ returns jsonb language sql immutable set search_path to 'public' as $$
     when 'checkers' then jsonb_build_object('why', p_state->'why', 'kings', p_state->'kings'->p_seat, 'jump', p_state->'best'->p_seat,
       'left', length(regexp_replace(lower(p_state->>'board'), case p_seat when 0 then '[^a]' else '[^b]' end, '', 'g')),
       'taken', 12 - length(regexp_replace(lower(p_state->>'board'), case p_seat when 0 then '[^b]' else '[^a]' end, '', 'g')))
+    when 'chess' then jsonb_build_object('why', p_state->'why', 'white', (p_state->>'white')::int = p_seat, 'moves', ((p_state->>'ply')::int + 1) / 2, 'promo', p_state->'promo'->p_seat)
     when 'tiles' then jsonb_build_object('best', p_state->'best'->p_seat, 'sweeps', p_state->'sweeps'->p_seat)
     else '{}'::jsonb end
 $$;
@@ -374,6 +523,11 @@ returns jsonb language sql stable security definer set search_path to 'public' a
     when 'checkers' then jsonb_build_object(
       'left', max((detail->>'left')::int) filter (where outcome = 'w' and detail->>'ended' = 'played'),
       'jump', max((detail->>'jump')::int), 'taken', coalesce(sum((detail->>'taken')::int), 0), 'kings', coalesce(sum((detail->>'kings')::int), 0))
+    when 'chess' then jsonb_build_object(
+      'mates', count(*) filter (where outcome = 'w' and detail->>'why' = 'mate'), 'fastest', min((detail->>'moves')::int) filter (where outcome = 'w' and detail->>'why' = 'mate'),
+      'white', count(*) filter (where (detail->>'white')::boolean), 'ww', count(*) filter (where (detail->>'white')::boolean and outcome = 'w'),
+      'black', count(*) filter (where not (detail->>'white')::boolean), 'bw', count(*) filter (where not (detail->>'white')::boolean and outcome = 'w'),
+      'promo', coalesce(sum((detail->>'promo')::int), 0))
     when 'tiles' then jsonb_build_object(
       'avg', round(avg(score) filter (where detail->>'ended' = 'played')),
       'high', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
@@ -394,7 +548,7 @@ begin
   seat := case when p_pid = r.p0 then 0 when p_pid = r.p1 then 1 end;
   rival := case seat when 0 then r.p1 when 1 then r.p0 end;
   return jsonb_build_object('code', r.code, 'game', r.game, 'match', r.match_no, 'me', seat, 'first', r.first, 'turn', r.turn,
-    'state', wv_b_view(r.game, r.state, seat, r.finished), 'moves', r.moves, 'finished', r.finished, 'winner', r.winner, 'ended', r.ended,
+    'state', wv_b_view(r.game, r.state, seat, r.finished), 'moves', r.moves, 'finished', r.finished, 'winner', r.winner, 'ended', r.ended, 'offer', r.offer,
     'players', jsonb_build_array(
       (select jsonb_build_object('name', name, 'online', r.seen0 > now() - interval '75 seconds') from wv_players where id = r.p0),
       (select jsonb_build_object('name', name, 'online', r.seen1 > now() - interval '75 seconds') from wv_players where id = r.p1)),
@@ -411,7 +565,7 @@ create or replace function public.wv_b_finish(p_code text, p_winner int, p_ended
 returns void language plpgsql security definer set search_path to 'public' as $$
 declare r wv_b_rooms; sc int[];
 begin
-  update wv_b_rooms set finished = true, winner = p_winner, ended = p_ended, updated_at = now() where code = p_code returning * into r;
+  update wv_b_rooms set finished = true, winner = p_winner, ended = p_ended, offer = null, updated_at = now() where code = p_code returning * into r;
   sc := wv_b_scores(r.game, r.state);
   insert into wv_b_results(room_code, match_no, game, player_id, opp_id, outcome, score, opp_score, detail)
   select r.code, r.match_no, r.game, case s when 0 then r.p0 else r.p1 end, case s when 0 then r.p1 else r.p0 end,
@@ -473,7 +627,7 @@ begin
   if jsonb_array_length(r.moves) <> p_n then raise exception 'out of sync'; end if;
   if r.turn <> seat then raise exception 'not your turn'; end if;
   res := wv_b_apply(r.game, r.state, seat, p_move);
-  update wv_b_rooms set state = res->'state', turn = (res->>'turn')::int, moves = moves || jsonb_build_array(coalesce(res->'move', p_move)), updated_at = now(),
+  update wv_b_rooms set state = res->'state', turn = (res->>'turn')::int, moves = moves || jsonb_build_array(coalesce(res->'move', p_move)), offer = nullif(offer, 1 - seat), updated_at = now(),
     seen0 = case when seat = 0 then now() else seen0 end, seen1 = case when seat = 1 then now() else seen1 end where code = p_code;
   if (res->>'over')::boolean then
     sc := wv_b_scores(r.game, res->'state');
@@ -495,13 +649,38 @@ begin
   return wv_b_json(pid, p_code);
 end $$;
 
+-- p_yes: offer a draw, or accept the rival's. Otherwise turn their offer down. Moving also turns it down.
+create or replace function public.wv_b_draw(p_secret uuid, p_code text, p_match int, p_n int, p_yes boolean)
+returns jsonb language plpgsql security definer set search_path to 'public' as $$
+declare pid uuid := wv_me(p_secret); r wv_b_rooms; seat int;
+begin
+  select * into r from wv_b_rooms where code = p_code for update;
+  if not found then raise exception 'room not found'; end if;
+  seat := case when pid = r.p0 then 0 when pid = r.p1 then 1 end;
+  if seat is null then raise exception 'not in room'; end if;
+  if r.p1 is null then raise exception 'no rival yet'; end if;
+  if r.game <> 'chess' then raise exception 'No draw offers in this game'; end if;
+  if r.finished or r.match_no <> p_match then raise exception 'match over'; end if;
+  if r.offer = 1 - seat then
+    if p_yes then
+      if jsonb_array_length(r.moves) <> p_n then raise exception 'out of sync'; end if;
+      perform wv_b_finish(p_code, null, 'agreed');
+    end if;
+    update wv_b_rooms set offer = null, updated_at = now() where code = p_code;
+  elsif p_yes and r.offer is null then
+    if jsonb_array_length(r.moves) - r.offered[seat + 1] < 2 then raise exception 'You can offer again after your next move'; end if;
+    update wv_b_rooms set offer = seat, offered[seat + 1] = jsonb_array_length(r.moves), updated_at = now() where code = p_code;
+  end if;
+  return wv_b_json(pid, p_code);
+end $$;
+
 -- Rematch: the other player opens. Safe to press twice (p_match guards it).
 create or replace function public.wv_b_next(p_secret uuid, p_code text, p_match int)
 returns jsonb language plpgsql security definer set search_path to 'public' as $$
 declare pid uuid := wv_me(p_secret);
 begin
   update wv_b_rooms set match_no = match_no + 1, first = 1 - first, turn = 1 - first, state = wv_b_init(game), moves = '[]'::jsonb,
-    finished = false, winner = null, ended = null, updated_at = now()
+    finished = false, winner = null, ended = null, offer = null, offered = '{-9,-9}', updated_at = now()
   where code = p_code and match_no = p_match and finished and pid in (p0, p1);
   return wv_b_json(pid, p_code);
 end $$;
@@ -567,10 +746,11 @@ end $$;
 
 -- Only the public API is callable from the browser.
 revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_checkers_can(text,int,int), public.wv_checkers_apply(jsonb,int,jsonb),
+  public.wv_chess_hit(text,int,boolean), public.wv_chess_shift(text,int,int,int), public.wv_chess_moves(text,text,int,boolean,int,boolean), public.wv_chess_apply(jsonb,int,jsonb),
   public.wv_shuffle(text), public.wv_tiles_init(),
   public.wv_tiles_apply(jsonb,int,jsonb), public.wv_b_view(text,jsonb,int,boolean), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;
 grant execute on function public.wv_b_create(uuid,text), public.wv_b_join(uuid,text), public.wv_b_state(uuid,text),
-  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_b_next(uuid,text,int),
+  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_b_draw(uuid,text,int,int,boolean), public.wv_b_next(uuid,text,int),
   public.wv_find_room(text), public.wv_lobby(uuid), public.wv_profile(uuid) to anon, authenticated;

@@ -15,6 +15,7 @@
 //   paint(m, ready)           refresh highlights; ready is true when the player may move
 //   layout(m)                 reposition after a resize (optional)
 //   result(m, s)              headline for a finished match
+//   draws                     true if players may offer each other a draw (wv_b_draw in db/boards.sql must allow the game too)
 //   nums(t)                   [label, value] rows for the player's own numbers
 window.VSMatch = cfg => {
 'use strict';
@@ -63,7 +64,7 @@ document.body.insertAdjacentHTML('afterbegin', `
       <section class="panel"><h2>Head to head</h2><div id="h2h"></div></section>
       <section class="panel" id="minePanel"><h2>Your ${game.name}</h2><div id="mine"></div></section>
       <section class="panel"><h2>How to play</h2><ul class="rules">${cfg.rules.map(r => `<li>${r}</li>`).join('')}</ul>
-        <div class="foot"><button id="watchCopy" class="linkbtn">Copy spectator link</button><button id="resign" class="linkbtn quiet">Resign</button></div>
+        <div class="foot"><button id="watchCopy" class="linkbtn">Copy spectator link</button>${cfg.draws ? '<button id="draw" class="linkbtn quiet">Offer a draw</button>' : ''}<button id="resign" class="linkbtn quiet">Resign</button></div>
       </section>
     </aside>
   </div>
@@ -112,6 +113,10 @@ function accept(s) {
   run();
 }
 function notify(p, s) {
+  if (s.me != null && s.match === p.match && !s.finished && s.offer !== p.offer) {
+    if (s.offer === 1 - s.me) { toast(`${m.nameOf(s.offer)} offers a draw`, 'nudge'); if (settings.nudge) VS.blip(); }
+    else if (p.offer === s.me) toast(`${m.nameOf(1 - s.me)} turned down the draw`);
+  }
   const first = s.me === s.turn ? 'you go first' : `${m.nameOf(s.turn)} goes first`;
   if (!p.players[1] && s.players[1]) { if (s.me !== 1) toast(`${m.nameOf(1)} joined — ${first}`); if (settings.nudge) VS.blip(); }
   else if (s.match > p.match) toast(`Match ${s.match} — ${first}`);
@@ -151,7 +156,7 @@ async function move(x) {
   if (!m.ready()) return;
   const s = latest, r = cfg.local && cfg.local(m, s, x); if (cfg.local && !r) return;
   sending = true;
-  if (r) { latest = { ...s, moves: [...s.moves, x], state: r.state, turn: r.over ? -1 : r.turn }; run(); } else paint();
+  if (r) { latest = { ...s, moves: [...s.moves, x], state: r.state, turn: r.over ? -1 : r.turn, offer: s.offer === s.me ? s.offer : null }; run(); } else paint();
   try {
     const n = await rpc('wv_b_move', { p_secret: who.player.secret, p_code: code, p_match: s.match, p_n: s.moves.length, p_move: x });
     sending = false; accept(n); poke();
@@ -162,6 +167,9 @@ async function move(x) {
     sending = false; snap(latest);
   }
   if (!running) paint();
+}
+async function draw(yes) {
+  try { accept(await rpc('wv_b_draw', { p_secret: who.player.secret, p_code: code, p_match: latest.match, p_n: latest.moves.length, p_yes: yes })); poke(); } catch (e) { toast(nice(e)); refresh(); }
 }
 async function next(b) {
   b.disabled = true;
@@ -191,6 +199,7 @@ function paint() {
   if (!running) record(s, mine);
   if (cfg.side && shown) swap($('#side'), cfg.side.draw(m, s));
   $('#resign').hidden = !(m.playing() && !s.finished && s.players[1]);
+  if (cfg.draws) { const d = $('#draw'); d.hidden = $('#resign').hidden || s.offer === 1 - s.me; d.disabled = s.offer === s.me; d.textContent = d.disabled ? 'Draw offered' : 'Offer a draw'; }
 }
 function status(s, mine) {
   const kids = [];
@@ -199,7 +208,7 @@ function status(s, mine) {
     const l = el('button', 'btn primary', 'Copy invite link'); l.onclick = () => link(false); kids.push(l);
   } else if (s.finished && !running) {
     const w = s.winner;
-    const head = s.ended !== 'resigned' ? cfg.result(m, s) : !m.playing() ? `${m.nameOf(1 - w)} resigned — ${m.nameOf(w)} wins` : w === mine ? `${m.nameOf(1 - mine)} resigned — you win` : 'You resigned';
+    const head = s.ended === 'agreed' ? 'A draw by agreement' : s.ended !== 'resigned' ? cfg.result(m, s) : !m.playing() ? `${m.nameOf(1 - w)} resigned — ${m.nameOf(w)} wins` : w === mine ? `${m.nameOf(1 - mine)} resigned — you win` : 'You resigned';
     const r = el('div', 'result', el('span', 'head', head));
     if (m.playing()) { const n = el('button', 'btn primary', 'Next match →'); n.onclick = () => next(n); r.append(n); }
     kids.push(r);
@@ -207,6 +216,10 @@ function status(s, mine) {
   else if (!m.playing()) kids.push(el('span', '', `Spectating — ${m.nameOf(s.turn)} to move`));
   else if (s.turn === mine) kids.push(el('span', '', el('strong', '', 'Your move'), ' — ' + (typeof cfg.hint === 'function' ? cfg.hint() : cfg.hint)));
   else kids.push(el('span', '', s.players[1 - mine].online ? `${m.nameOf(1 - mine)} is thinking` : `${m.nameOf(1 - mine)} is away. The match will keep until they are back.`));
+  if (m.playing() && !s.finished && s.offer === 1 - mine) {
+    const yes = el('button', 'btn', 'Accept'), no = el('button', 'btn', 'Decline'); yes.onclick = () => draw(true); no.onclick = () => draw(false);
+    kids.push(el('div', 'offer', el('span', '', `${m.nameOf(s.offer)} offers a draw`), yes, no));
+  }
   swap($('#status'), kids);
 }
 function record(s, mine) {
@@ -227,6 +240,7 @@ function record(s, mine) {
 const link = w => VS.copy(`${location.origin}${location.pathname}?room=${code}${w ? '&watch=1' : ''}`, w ? 'Spectator link copied' : 'Invite link copied');
 $('#roomChip').onclick = () => link(watchOnly);
 $('#watchCopy').onclick = () => link(true);
+if (cfg.draws) $('#draw').onclick = () => draw(true);
 $('#resign').onclick = async e => {
   const b = e.currentTarget;
   if (Date.now() - armed > 4000) { armed = Date.now(); b.textContent = 'Sure? Counts as a loss'; setTimeout(() => { b.textContent = 'Resign'; }, 4000); return; }

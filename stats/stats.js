@@ -36,12 +36,16 @@ const panels = {
     if (!c.played) return [el('p', 'empty', 'No finished matches yet.')];
     return [VS.form(c.form), nums([['Matches', c.played], ['Win rate', Math.round(c.w / c.played * 100) + '%'], ['Most pieces left in a win', c.left], ['Longest jump', c.jump || null], ['Pieces taken', c.taken], ['Kings crowned', c.kings]])];
   },
+  chess(c) {
+    if (!c.played) return [el('p', 'empty', 'No finished matches yet.')];
+    return [VS.form(c.form), nums([['Matches', c.played], ['Win rate', Math.round(c.w / c.played * 100) + '%'], ['Checkmates', c.mates], ['Quickest checkmate', c.fastest == null ? null : c.fastest + ' moves'], ['Wins as White', c.white ? `${c.ww} of ${c.white}` : null], ['Wins as Black', c.black ? `${c.bw} of ${c.black}` : null], ['Pawns promoted', c.promo]])];
+  },
   sketch(k) {
     if (!k.played) return [el('p', 'empty', 'No finished matches yet.')];
     return [VS.form(k.form), nums([['Matches', k.played], ['Win rate', Math.round(k.w / k.played * 100) + '%'], ['Average score', k.avg], ['High score', k.high], ['Words guessed', k.of ? `${k.got} of ${k.of}` : null], ['Fastest guess', k.fast == null ? null : (k.fast / 1000).toFixed(1) + ' s'], ['Drawings guessed', k.drew ? `${k.hit} of ${k.drew}` : null]])];
   },
 };
-const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : r.game === 'four' ? (r.outcome === 't' ? 'Board full' : `${r.detail.discs} discs`) : r.game === 'checkers' ? `${r.detail.left} left vs ${12 - r.detail.taken}` : `${r.score}–${r.opp_score}`;
+const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : r.game === 'chess' ? ({ mate: `Checkmate in ${r.detail.moves}`, stale: 'Stalemate', material: 'Too few pieces', repeat: 'Repetition', fifty: '50-move rule' }[r.detail.why] || 'Draw agreed') : r.game === 'four' ? (r.outcome === 't' ? 'Board full' : `${r.detail.discs} discs`) : r.game === 'checkers' ? `${r.detail.left} left vs ${12 - r.detail.taken}` : `${r.score}–${r.opp_score}`;
 const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function draw(p) {

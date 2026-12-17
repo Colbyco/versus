@@ -12,6 +12,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `four/` | Four in a Row, seven columns by six rows |
 | `tiles/` | Tilework, a crossword tile game on a 13 by 13 board |
 | `checkers/` | Checkers, American rules with mandatory jumps |
+| `chess/` | Chess, full rules with draw offers, no clock |
 | `sketch/` | Sketch Versus, a live draw-and-guess game for up to eight |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
@@ -28,6 +29,8 @@ Tilework has hidden information: `wv_b_view` decides what each player may see, s
 Turn-based matches do not time out. Either player can leave and pick the match up later from the library.
 
 Sketch Versus runs against the clock, so it has its own rooms in `db/sketch.sql`. The server has no timer: every call from a player first moves the room on if its time is up. The word is only sent to the artist and to people who have guessed it. Strokes are broadcast live as they are drawn and saved after each one, so someone who joins late or drops out catches up.
+
+Chess rules exist twice, in `chess/engine.js` and in `wv_chess_*`. Both give the published move counts ("perft") for the usual test positions; check both again after touching either.
 
 ## Adding a turn-based game
 
