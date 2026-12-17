@@ -7,4 +7,5 @@ window.VS_GAMES = [
   { id: 'tiles', name: 'Tilework', path: 'tiles/', blurb: 'Build crossing words from your tiles and make the bonus squares count.', meta: ['2 players', 'Live or come back later'] },
   { id: 'checkers', name: 'Checkers', path: 'checkers/', blurb: 'Jump their pieces, crown your own, leave them without a move.', meta: ['2 players', 'Live or come back later'] },
   { id: 'chess', name: 'Chess', path: 'chess/', blurb: 'The classic. Corner the king, live or one move at a time.', meta: ['2 players', 'Live or come back later'] },
+  { id: 'sort', name: 'Color Sort', path: 'sort/', blurb: 'Same tubes, same colors. Sort them in fewer moves than your rival.', meta: ['2 players', 'Live or come back later'] },
 ];

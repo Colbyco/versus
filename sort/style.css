@@ -1,0 +1,36 @@
+/* Everything scales from --d, the width of one ball. Two rows of six tubes; balls are placed from script in units of --d. */
+#table{--d:clamp(30px,min(12.4vw,5.9vh),52px);--w:calc(var(--d)*1.24);--row:calc(var(--d)*5.35);position:relative;width:calc(var(--w)*6);height:calc(var(--row)*2);margin:0 auto;touch-action:manipulation;user-select:none;-webkit-user-select:none}
+.tube{position:absolute;width:var(--w);height:var(--row);border:0;background:none;padding:0;cursor:default;outline-offset:-2px;border-radius:calc(var(--d)*.3)}
+.tube.can{cursor:pointer}
+.tube:before{content:"";position:absolute;left:calc(var(--d)*.08);right:calc(var(--d)*.08);top:calc(var(--d)*.85);bottom:calc(var(--d)*.2);border:2.5px solid #ffffff40;border-top:0;border-radius:calc(var(--d)*.12) calc(var(--d)*.12) calc(var(--d)*.6) calc(var(--d)*.6);background:linear-gradient(90deg,#ffffff1c,#ffffff08 30%,#ffffff05 75%,#ffffff14);transition:border-color .15s,box-shadow .2s}
+.tube:after{content:"";position:absolute;left:calc(var(--d)*.05);right:calc(var(--d)*.05);top:calc(var(--d)*.8);height:3px;border-radius:3px;background:#ffffff59;transition:background .15s}
+.tube.can:hover:before{border-color:#ffffff80}
+.tube.from:before{border-color:#fff}.tube.from:after{background:#fff}
+.tube.to:before{border-color:#9d91ff}.tube.to:after{background:#9d91ff}
+.tube.full:before{border-color:var(--hit);box-shadow:inset 0 0 calc(var(--d)*.4) #1fbf8a3d}.tube.full:after{background:var(--hit)}
+.tube.no{animation:no .28s}
+@keyframes no{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+
+.ball{position:absolute;width:var(--d);height:var(--d);pointer-events:none;z-index:1;transition:translate .14s ease-out}
+.ball.up{translate:0 calc(var(--d)*-.5)}
+.ball i{position:absolute;inset:3%;border-radius:50%;background:radial-gradient(circle at 34% 28%,#ffffffb3 0 7%,#fff0 24%),radial-gradient(circle at 50% 42%,#fff0 52%,#0000003d 100%),var(--k)}
+.ball svg{display:none;position:absolute;inset:26%;width:48%;height:48%;fill:#14152bc4}
+.marks .ball svg{display:block}
+.A{--k:#e8483f}.B{--k:#ff9632}.C{--k:#ffdb4a}.D{--k:#35ad55}.E{--k:#49dccb}.F{--k:#3f7dff}.G{--k:#9a5cf2}.H{--k:#ff94cb}.I{--k:#9c6239}.J{--k:#e4e6f2}
+
+#tools{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap}
+#tools .btn{padding:8px 14px}
+#tools .btn[aria-pressed=true]{background:#3b3570;border-color:#7c6cff}
+
+/* the other player's board, small */
+.mini{display:grid;grid-template-columns:repeat(12,1fr);gap:3px;max-width:260px}
+.mini span{display:flex;flex-direction:column-reverse;gap:2px;height:68px;padding:2px;border:1px solid #ffffff38;border-top:0;border-radius:2px 2px 8px 8px}
+.mini i{width:100%;aspect-ratio:1;border-radius:50%;background:var(--k);flex:none}
+.pips{display:flex;gap:5px;margin:0 0 10px}.pips i{flex:1;height:8px;border-radius:4px;background:var(--miss);max-width:22px}.pips i.on{background:var(--hit)}
+
+#center{width:min(100%,620px);margin:0 auto}
+#status{min-height:62px}
+.layout{grid-template-columns:minmax(0,620px) 290px}
+@media (max-width:1060px){.layout{grid-template-columns:minmax(0,820px)}}
+@media (max-width:640px){#table{--d:clamp(30px,min(12.4vw,5.6vh),52px)}}
+@media (prefers-reduced-motion:reduce){.ball{transition:none}.tube.no{animation:none}}

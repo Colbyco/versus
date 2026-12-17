@@ -13,6 +13,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `tiles/` | Tilework, a crossword tile game on a 13 by 13 board |
 | `checkers/` | Checkers, American rules with mandatory jumps |
 | `chess/` | Chess, full rules with draw offers, no clock |
+| `sort/` | Color Sort, a tube-sorting race for fewest moves |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
 | `db/` | Database tables and functions (`words.sql`, then `boards.sql`) |
@@ -28,6 +29,8 @@ Tilework has hidden information: `wv_b_view` decides what each player may see, s
 Turn-based matches do not time out. Either player can leave and pick the match up later from the library.
 
 Chess rules exist twice, in `chess/engine.js` and in `wv_chess_*`. Both give the published move counts ("perft") for the usual test positions; check both again after touching either.
+
+Color Sort has no turns: both players sort the same tubes at once. `shared/match.js` supports that with `race: true`, and the browser saves its whole move list through `wv_sort_play`. Until you finish, `wv_b_view` only tells you how many tubes your rival has sorted. Boards come from `db/sort_boards.txt`, where the number is the proven shortest solution; the rules exist in both `sort/engine.js` and `wv_sort_run`.
 
 ## Adding a turn-based game
 
