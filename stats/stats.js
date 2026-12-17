@@ -24,8 +24,12 @@ const panels = {
     if (!m.played) return [el('p', 'empty', 'No finished matches yet.')];
     return [VS.form(m.form), nums([['Matches', m.played], ['Win rate', Math.round(m.w / m.played * 100) + '%'], ['Average stones', m.avg], ['Best haul', m.best], ['Biggest win', m.margin == null ? null : '+' + m.margin], ['Won by stealing', m.cap], ['Extra turns', m.extra]])];
   },
+  four(f) {
+    if (!f.played) return [el('p', 'empty', 'No finished matches yet.')];
+    return [VS.form(f.form), nums([['Matches', f.played], ['Win rate', Math.round(f.w / f.played * 100) + '%'], ['Quickest win', f.fastest == null ? null : f.fastest + ' discs'], ['Won across', f.h], ['Won straight up', f.v], ['Won on a diagonal', f.d]])];
+  },
 };
-const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : `${r.score}–${r.opp_score}`;
+const score = r => r.game === 'words' ? `${r.score === 'X' ? '✕' : r.score} vs ${r.opp_score === 'X' ? '✕' : r.opp_score} guesses` : r.note === 'resigned' ? 'Resigned' : r.game === 'four' ? (r.outcome === 't' ? 'Board full' : `${r.detail.discs} discs`) : `${r.score}–${r.opp_score}`;
 const when = t => new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 
 function draw(p) {

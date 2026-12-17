@@ -1,12 +1,3 @@
-.layout{display:grid;grid-template-columns:minmax(0,820px) 270px;justify-content:center;align-items:start;gap:30px;padding:20px 18px 28px}
-#center{display:flex;flex-direction:column;align-items:stretch;gap:10px;min-width:0}
-.plate{display:flex;align-items:center;gap:10px;padding:6px 14px;border-radius:12px;color:var(--muted);transition:background .25s,color .25s;min-height:36px}
-.plate .who{font-weight:800;display:flex;align-items:center;gap:8px;min-width:0;overflow:hidden;white-space:nowrap}
-.plate .who:before{content:"";width:9px;height:9px;border-radius:50%;background:#565a78;flex:none}
-.plate.on .who:before{background:var(--hit)}
-.plate .note{font-size:13px;margin-left:auto;white-space:nowrap}
-.plate.turn{background:#231f45;color:var(--text)}
-
 /* board: landscape by default, turned on its end on phones so pits stay finger-sized */
 #table{position:relative;display:grid;gap:14px 12px;padding:18px 16px;border-radius:44px;grid-template-columns:1.15fr repeat(6,1fr) 1.15fr;grid-template-rows:1fr 1fr;aspect-ratio:3.1;
   background:linear-gradient(170deg,#93604a,#6f4633 55%,#5d3929);box-shadow:inset 0 2px 0 #c08a6c66,inset 0 -6px 0 #3f251a,0 18px 40px #0008}
@@ -25,24 +16,9 @@
   background:radial-gradient(circle at 34% 28%,#fffd 0 9%,#fff5 18%,transparent 36%),radial-gradient(circle at 60% 72%,#fff3,transparent 45%),var(--c);box-shadow:inset 0 -3px 6px #0005,0 2px 4px #0009}
 
 .cold .stone{transition:none}
-#status{min-height:74px;display:flex;align-items:center;justify-content:center;gap:12px;flex-wrap:wrap;text-align:center;color:var(--muted)}
-#status strong{color:var(--text)}
-.rules{margin:0;padding-left:18px;font-size:14px;color:var(--muted);display:grid;gap:7px}.rules b{color:var(--text)}
-.foot{display:flex;justify-content:space-between;margin-top:14px;font-size:13px}.linkbtn.quiet{color:var(--muted)}
-.nums{display:grid;grid-template-columns:1fr auto;gap:5px 10px;font-size:14px;margin:12px 0 0}.nums dt{color:var(--muted)}.nums dd{margin:0;font-weight:800;text-align:right}
-.allgames{margin:12px 0 0;font-size:13px;color:var(--muted)}.allgames a{color:inherit}
-@media (max-width:1060px){
-  .layout{grid-template-columns:minmax(0,820px);gap:14px}
-  #record{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}.panel{margin:0}
-}
 @media (max-width:640px){
-  .layout{padding:8px 12px 24px}
-  #game header{padding:8px 12px}header .wide,#matchTag,#game .mark span{display:none}
-  #center{gap:6px}
   #table{grid-template-columns:1fr 1fr;grid-template-rows:1.05fr repeat(6,1fr) 1.05fr;aspect-ratio:auto;height:min(66vh,600px);width:min(100%,300px);margin:0 auto;gap:10px;padding:14px;border-radius:36px}
   .pit{grid-column:var(--pc);grid-row:var(--pr);border-radius:40px}
   .pit .n,.pit.top .n{top:50%;bottom:auto;transform:translateY(-50%);left:-9px}.pit.top .n{left:auto;right:-9px}
   .pit.store .n{top:50%;bottom:auto;left:auto;right:12px;transform:translateY(-50%)}
-  .plate{min-height:30px;padding:3px 12px}
-  #status{min-height:60px}
 }

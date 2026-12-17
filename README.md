@@ -9,6 +9,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `/` | The library: game cards, join by code, matches in progress |
 | `words/` | Word Versus, a five-letter word duel |
 | `mancala/` | Mancala (Kalah rules, six pits, four stones) |
+| `four/` | Four in a Row, seven columns by six rows |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
 | `db/` | Database tables and functions (`words.sql`, then `boards.sql`) |
@@ -24,6 +25,6 @@ Turn-based matches do not time out. Either player can leave and pick the match u
 ## Adding a turn-based game
 
 1. In `db/boards.sql`, write the rules as an "apply move" function and add a branch to `wv_b_init`, `wv_b_apply`, `wv_b_scores` and `wv_b_detail`. Rooms, turns, resigning, rematches and win/tie/loss records then work as they are.
-2. Give it a folder with its own page. `mancala/` is the model.
+2. Give it a folder with a small page that loads `shared/match.js` and calls `VSMatch({...})`. That module supplies the start screen, turns, nudges, rematches and record panels; the game supplies its board. The options are listed at the top of the file, and `four/` is the shorter example.
 3. Add it to `shared/games.js` and draw its card in `shared/art.js`.
-4. For game-specific numbers on the stats page, add it to `wv_profile` and to `panels` in `stats/stats.js`.
+4. For game-specific numbers on the stats page, add it to `wv_b_totals` and `wv_profile` and to `panels` in `stats/stats.js`.

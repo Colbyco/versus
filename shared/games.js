@@ -3,4 +3,5 @@
 window.VS_GAMES = [
   { id: 'words', name: 'Word Versus', path: 'words/', blurb: 'Same secret word, guess for guess. Fewest tries takes the round.', meta: ['2–8 players', 'Live'] },
   { id: 'mancala', name: 'Mancala', path: 'mancala/', blurb: 'Scoop, sow and steal. Finish with more stones than your rival.', meta: ['2 players', 'Live or come back later'] },
+  { id: 'four', name: 'Four in a Row', path: 'four/', blurb: 'Drop discs, block theirs, line up four before they do.', meta: ['2 players', 'Live or come back later'] },
 ];

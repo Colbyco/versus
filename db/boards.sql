@@ -77,31 +77,69 @@ begin
     'turn', nxt, 'over', over);
 end $$;
 
+-- ---------- rules: Four in a Row (7 columns, 6 rows) ----------
+-- Cells run left to right from the bottom row: cell = row * 7 + column. -1 is empty, else the owning seat.
+create or replace function public.wv_four_apply(p_state jsonb, p_seat int, p_col int)
+returns jsonb language plpgsql immutable set search_path to 'public' as $$
+declare b int[]; r int := 0; c int; y int; k int; s int; run int[]; line int[] := '{}'; dir text; won int[] := array[0, 0]; over boolean;
+  dc int[] := array[1, 0, 1, 1]; dr int[] := array[0, 1, 1, -1]; nm text[] := array['h', 'v', 'd', 'd'];
+begin
+  if p_col is null or p_col < 0 or p_col > 6 then raise exception 'bad move'; end if;
+  select array_agg(v::int order by o) into b from jsonb_array_elements_text(p_state->'board') with ordinality t(v, o);
+  while r < 6 and b[r * 7 + p_col + 1] <> -1 loop r := r + 1; end loop;
+  if r > 5 then raise exception 'bad move'; end if;
+  b[r * 7 + p_col + 1] := p_seat;
+  for k in 1..4 loop
+    run := array[r * 7 + p_col];
+    foreach s in array array[1, -1] loop
+      c := p_col + s * dc[k]; y := r + s * dr[k];
+      while c between 0 and 6 and y between 0 and 5 loop
+        exit when b[y * 7 + c + 1] <> p_seat;
+        run := run || (y * 7 + c); c := c + s * dc[k]; y := y + s * dr[k];
+      end loop;
+    end loop;
+    if cardinality(run) >= 4 then line := line || run; dir := coalesce(dir, nm[k]); won[p_seat + 1] := 1; end if;
+  end loop;
+  over := cardinality(line) > 0 or not (-1 = any(b));
+  return jsonb_build_object('turn', 1 - p_seat, 'over', over, 'state', jsonb_build_object('board', to_jsonb(b), 'won', to_jsonb(won), 'dir', dir,
+    'line', coalesce((select jsonb_agg(distinct x) from unnest(line) x), '[]'::jsonb)));
+end $$;
+
 -- ---------- per-game dispatch: add a branch here for each new game ----------
 create or replace function public.wv_b_init(p_game text)
 returns jsonb language plpgsql immutable set search_path to 'public' as $$
 begin
   if p_game = 'mancala' then
     return '{"board":[4,4,4,4,4,4,0,4,4,4,4,4,4,0],"cap":[0,0],"extra":[0,0]}'::jsonb;
+  elsif p_game = 'four' then
+    return jsonb_build_object('board', to_jsonb(array_fill(-1, array[42])), 'won', '[0,0]'::jsonb, 'line', '[]'::jsonb, 'dir', null);
   end if;
   raise exception 'unknown game';
 end $$;
 create or replace function public.wv_b_apply(p_game text, p_state jsonb, p_seat int, p_move jsonb)
 returns jsonb language plpgsql immutable set search_path to 'public' as $$
 begin
-  if p_game = 'mancala' then
+  if p_game in ('mancala', 'four') then
     if jsonb_typeof(p_move) is distinct from 'number' or p_move::text !~ '^\d{1,2}$' then raise exception 'bad move'; end if;
+    if p_game = 'four' then return wv_four_apply(p_state, p_seat, p_move::text::int); end if;
     return wv_mancala_apply(p_state, p_seat, p_move::text::int);
   end if;
   raise exception 'unknown game';
 end $$;
 create or replace function public.wv_b_scores(p_game text, p_state jsonb)
 returns int[] language sql immutable set search_path to 'public' as $$
-  select case p_game when 'mancala' then array[(p_state#>>'{board,6}')::int, (p_state#>>'{board,13}')::int] else array[0,0] end
+  select case p_game
+    when 'mancala' then array[(p_state#>>'{board,6}')::int, (p_state#>>'{board,13}')::int]
+    when 'four' then array[(p_state#>>'{won,0}')::int, (p_state#>>'{won,1}')::int]
+    else array[0,0] end
 $$;
 create or replace function public.wv_b_detail(p_game text, p_state jsonb, p_seat int)
 returns jsonb language sql immutable set search_path to 'public' as $$
-  select case p_game when 'mancala' then jsonb_build_object('cap', p_state->'cap'->p_seat, 'extra', p_state->'extra'->p_seat) else '{}'::jsonb end
+  select case p_game
+    when 'mancala' then jsonb_build_object('cap', p_state->'cap'->p_seat, 'extra', p_state->'extra'->p_seat)
+    when 'four' then jsonb_build_object('dir', p_state->'dir',
+      'discs', (select count(*) from jsonb_array_elements_text(p_state->'board') x where x = p_seat::text))
+    else '{}'::jsonb end
 $$;
 
 -- ---------- records ----------
@@ -125,11 +163,19 @@ create or replace function public.wv_b_totals(p_pid uuid, p_game text)
 returns jsonb language sql stable security definer set search_path to 'public' as $$
   select jsonb_build_object('played', count(*), 'w', count(*) filter (where outcome = 'w'), 'l', count(*) filter (where outcome = 'l'),
     't', count(*) filter (where outcome = 't'),
-    'avg', round(avg(score) filter (where detail->>'ended' = 'played'), 1),
-    'best', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
-    'cap', coalesce(sum((detail->>'cap')::int), 0), 'extra', coalesce(sum((detail->>'extra')::int), 0),
     'form', coalesce((select jsonb_agg(o order by fa) from (select outcome o, finished_at fa from wv_b_results
        where player_id = p_pid and game = p_game order by finished_at desc limit 10) f), '[]'::jsonb))
+  || case p_game
+    when 'mancala' then jsonb_build_object(
+      'avg', round(avg(score) filter (where detail->>'ended' = 'played'), 1),
+      'best', max(score), 'margin', max(score - opp_score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
+      'cap', coalesce(sum((detail->>'cap')::int), 0), 'extra', coalesce(sum((detail->>'extra')::int), 0))
+    when 'four' then jsonb_build_object(
+      'fastest', min((detail->>'discs')::int) filter (where outcome = 'w' and detail->>'ended' = 'played'),
+      'h', count(*) filter (where outcome = 'w' and detail->>'dir' = 'h'),
+      'v', count(*) filter (where outcome = 'w' and detail->>'dir' = 'v'),
+      'd', count(*) filter (where outcome = 'w' and detail->>'dir' = 'd'))
+    else '{}'::jsonb end
   from wv_b_results where player_id = p_pid and game = p_game
 $$;
 
@@ -296,23 +342,24 @@ begin
       'hist', coalesce((select jsonb_object_agg(k, c) from (select case when solved then guesses::text else 'x' end k, count(*) c
          from wv_results where player_id = pid group by 1) h), '{}'::jsonb)) from wv_results where player_id = pid),
     'mancala', wv_b_totals(pid, 'mancala'),
+    'four', wv_b_totals(pid, 'four'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,
           case when a.solved and (not b.solved or a.guesses < b.guesses) then 'w'
                when b.solved and (not a.solved or b.guesses < a.guesses) then 'l' else 't' end as outcome,
           case when a.solved then a.guesses::text else 'X' end as score, case when b.solved then b.guesses::text else 'X' end as opp_score,
-          a.answer as note, a.finished_at as at
+          a.answer as note, '{}'::jsonb as detail, a.finished_at as at
         from wv_results a join wv_results b on b.room_code = a.room_code and b.round = a.round and b.player_id <> a.player_id
         join wv_players p on p.id = b.player_id where a.player_id = pid
         union all
-        select r.game, p.name, r.outcome, r.score::text, r.opp_score::text, r.detail->>'ended', r.finished_at
+        select r.game, p.name, r.outcome, r.score::text, r.opp_score::text, r.detail->>'ended', r.detail, r.finished_at
         from wv_b_results r join wv_players p on p.id = r.opp_id where r.player_id = pid
       ) u order by at desc limit 15) q), '[]'::jsonb));
 end $$;
 
 -- Only the public API is callable from the browser.
-revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
+revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;
 grant execute on function public.wv_b_create(uuid,text), public.wv_b_join(uuid,text), public.wv_b_state(uuid,text),

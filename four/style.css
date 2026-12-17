@@ -1,0 +1,35 @@
+/* Everything scales from --c, the size of one cell. Discs sit behind the board's face and show through its holes. */
+#table{--c:clamp(36px,min(12vw,9.4vh),76px);--p:calc(var(--c)*.22);--a:#6d5cff;--b:#ff9a3d;position:relative;width:calc(var(--c)*7 + var(--p)*2);height:calc(var(--c)*6 + var(--p)*2);margin:calc(var(--c)*.95) auto 8px;touch-action:manipulation}
+.area{position:absolute;inset:var(--p)}
+.back{background:#15131f}
+.face{z-index:2;pointer-events:none;background:radial-gradient(circle closest-side,transparent 0 77%,#a8977c 79% 83%,#e9dec9 87%) 0 0/var(--c) var(--c)}
+.frame{position:absolute;inset:0;z-index:2;pointer-events:none;border:calc(var(--p) + 1px) solid #e9dec9;border-radius:calc(var(--c)*.3);box-shadow:0 5px 0 #b3a385,0 18px 40px #0009,inset 0 0 0 1px #cfc1a6}
+#discs{z-index:1;pointer-events:none}
+.disc{position:absolute;left:0;top:0;width:var(--c);height:var(--c);display:grid;place-items:center}
+.disc:before{content:"";width:86%;height:86%;border-radius:50%;background:var(--k);box-shadow:inset 0 0 0 calc(var(--c)*.07) #0002,inset 0 calc(var(--c)*-.05) calc(var(--c)*.09) #0004}
+/* a ring and a dot, so the sides differ by more than colour */
+.disc:after{content:"";position:absolute;border-radius:50%}
+.s0{--k:var(--a)}.s1{--k:var(--b)}
+.s0:after{width:38%;height:38%;border:calc(var(--c)*.07) solid #fff9}
+.s1:after{width:24%;height:24%;background:#4a1f00aa}
+.disc.dim{opacity:.38;transition:opacity .4s}
+.disc.win:before{animation:glow 1s ease-in-out infinite alternate}
+@keyframes glow{to{box-shadow:inset 0 0 0 calc(var(--c)*.1) #fff}}
+
+.cols{position:absolute;z-index:4;left:var(--p);right:var(--p);top:calc(var(--c)*-.95);bottom:0;display:grid;grid-template-columns:repeat(7,1fr);gap:0}
+.col{position:relative;border:0;background:none;padding:0;border-radius:calc(var(--c)*.3);cursor:default}
+.col.can{cursor:pointer}
+.col:focus-visible{outline:3px solid #b9afff;outline-offset:-3px}
+#aim{left:var(--p);top:calc(var(--c)*-.95);z-index:3;pointer-events:none;opacity:0;transition:opacity .12s,translate .12s ease-out}
+#aim.on{opacity:1}
+#spot{position:absolute;left:var(--p);top:var(--p);width:var(--c);height:var(--c);z-index:3;pointer-events:none;display:none;place-items:center}
+#spot.on{display:grid}
+#spot:after{content:"";width:78%;height:78%;border-radius:50%;border:3px dashed var(--k)}
+
+/* each player's disc beside their name */
+.plate .who:after{content:"";order:-1;width:18px;height:18px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 3px #0003}
+.plate[data-seat="0"] .who:after{background:#6d5cff}.plate[data-seat="1"] .who:after{background:#ff9a3d}
+#center{width:min(100%,620px);margin:0 auto}
+.layout{grid-template-columns:minmax(0,620px) 270px}
+@media (max-width:1060px){.layout{grid-template-columns:minmax(0,820px)}}
+@media (prefers-reduced-motion:reduce){.disc.win:before{animation:none;box-shadow:inset 0 0 0 calc(var(--c)*.1) #fff}}

@@ -1,0 +1,258 @@
+// Everything a two-player, turn-based game page needs apart from its board: the start screen, joining and
+// watching, turns, nudges, rematches, resigning and the record panels. A game calls VSMatch({...}) with:
+//   id, word, tag, rules      catalog id, logo word, one-line pitch, how-to-play lines (trusted HTML)
+//   hint                      what to do on your turn, after "Your move — "
+//   build(m)                  create the board inside m.table; call m.move(x) when the player picks a move
+//   snap(m, s)                show state s at once, no animation
+//   play(m, s, i)             animate move s.moves[i] from the position before it; return false if it cannot
+//   same(m, s)                does the board show exactly state s?
+//   reset(m, s)               clear the old match away and set up s, animated
+//   local(m, s, move)         your own move applied to s: { state, turn, over }, or null if not allowed
+//   paint(m, ready)           refresh highlights; ready is true when the player may move
+//   layout(m)                 reposition after a resize (optional)
+//   result(m, s)              headline for a finished match
+//   nums(t)                   [label, value] rows for the player's own numbers
+window.VSMatch = cfg => {
+'use strict';
+const { $, el, me: who, settings, rpc, nice, toast } = VS;
+const game = VS_GAMES.find(g => g.id === cfg.id), q = new URLSearchParams(location.search);
+const room = (q.get('room') || '').toUpperCase().replace(/[^A-Z]/g, '').slice(0, 5);
+const TITLE = document.title = `${game.name} · Versus`;
+
+document.body.insertAdjacentHTML('afterbegin', `
+<div id="fx" aria-hidden="true"></div>
+<main id="home" hidden>
+  <a class="chip" href="../">← All games</a>
+  <h1 class="mark big">${cfg.word}<span>VERSUS</span></h1>
+  <p class="tag">${cfg.tag}</p>
+  <div class="card">
+    <label for="nameIn">Your name</label>
+    <input id="nameIn" maxlength="16" autocomplete="nickname" placeholder="e.g. Sam" spellcheck="false">
+    <p id="invite" class="invite" hidden></p>
+    <button id="createBtn" class="btn primary">Start a match</button>
+    <div class="or"><span>or join with a code</span></div>
+    <div class="joinrow">
+      <input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+      <button id="joinBtn" class="btn">Join</button>
+      <button id="watchBtn" class="btn" title="Watch this room without playing">Watch</button>
+    </div>
+  </div>
+</main>
+<div id="game" hidden>
+  <header>
+    <a class="chip" href="../" title="All games" aria-label="All games">←<span class="wide">All games</span></a>
+    <span class="mark">${cfg.word}<span>VERSUS</span></span>
+    <span id="matchTag" class="chip quiet">Match 1</span>
+    <span class="grow"></span>
+    <button id="roomChip" class="chip" title="Copy link"><span class="wide">Room</span><b id="roomCode"></b></button>
+    <button id="gear" class="icon"></button>
+  </header>
+  <div class="layout">
+    <section id="center">
+      <div class="plate" id="plateTop"><span class="who"></span><span class="note"></span></div>
+      <div id="table"></div>
+      <div class="plate" id="plateBot"><span class="who"></span><span class="note"></span></div>
+      <div id="status" role="status" aria-live="polite"></div>
+    </section>
+    <aside id="record">
+      <section class="panel"><h2>Head to head</h2><div id="h2h"></div></section>
+      <section class="panel" id="minePanel"><h2>Your ${game.name}</h2><div id="mine"></div></section>
+      <section class="panel"><h2>How to play</h2><ul class="rules">${cfg.rules.map(r => `<li>${r}</li>`).join('')}</ul>
+        <div class="foot"><button id="watchCopy" class="linkbtn">Copy spectator link</button><button id="resign" class="linkbtn quiet">Resign</button></div>
+      </section>
+    </aside>
+  </div>
+</div>`);
+
+let latest = null;    // newest state known: the server's, or ours plus a move we just made
+let shown = null;     // what the board shows: { match, n } where n is the number of moves
+let code = null, watchOnly = false, poke = () => {}, sending = false, running = false, armed = 0;
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const m = {
+  table: $('#table'), fx: $('#fx'), wait,
+  get state() { return latest; },
+  seat: () => latest.me ?? 0,                // spectators sit on seat 0's side
+  playing: () => latest.me != null,
+  nameOf: s => (latest.players[s] || {}).name || 'Rival',
+  still: () => document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches,
+  ready: () => !!(shown && latest && !running && !sending && m.playing() && !latest.finished && latest.players[1] && latest.turn === latest.me),
+  move,
+};
+
+// ---------- keeping the board in step with the room ----------
+function accept(s) {
+  const p = latest;
+  if (p && (s.match < p.match || (s.match === p.match && (s.moves.length < p.moves.length || (p.finished && !s.finished))))) return;
+  latest = s;
+  if (p) notify(p, s);
+  run();
+}
+function notify(p, s) {
+  const first = s.me === s.turn ? 'you go first' : `${m.nameOf(s.turn)} goes first`;
+  if (!p.players[1] && s.players[1]) { if (s.me !== 1) toast(`${m.nameOf(1)} joined — ${first}`); if (settings.nudge) VS.blip(); }
+  else if (s.match > p.match) toast(`Match ${s.match} — ${first}`);
+  else if (s.me != null && p.turn !== s.me && s.moves.length > p.moves.length && (s.finished || s.turn === s.me) && settings.nudge) {
+    if (!s.finished) toast(`${m.nameOf(1 - s.me)} played — your move`, 'nudge');
+    VS.blip();
+    if (document.hidden) document.title = (s.finished ? '● Match over' : '● Your move') + ` · ${game.name}`;
+    if (navigator.vibrate && navigator.userActivation?.hasBeenActive) navigator.vibrate(40);
+  }
+}
+function snap(s) { cfg.snap(m, s); shown = { match: s.match, n: s.moves.length }; }
+// Plays whatever moves the board has not shown yet, one after another.
+async function run() {
+  if (running) return;
+  running = true; paint();
+  try {
+    for (;;) {
+      const s = latest;
+      if (!shown) snap(s);
+      else if (shown.match !== s.match) {
+        const blank = { ...s, moves: [], state: cfg.start(), finished: false };
+        if (m.still()) cfg.snap(m, blank); else await cfg.reset(m, blank);
+        shown = { match: s.match, n: 0 };
+      } else if (shown.n < s.moves.length) {
+        if (m.still() || await cfg.play(m, s, shown.n) === false) snap(s); else shown.n++;
+      } else {
+        if (!cfg.same(m, s)) snap(s);
+        if (s === latest) break;
+      }
+      paint();
+    }
+  } finally { running = false; }
+  paint();
+}
+async function move(x) {
+  if (latest && !latest.players[1]) return toast('Waiting for someone to join first');
+  if (!m.ready()) return;
+  const s = latest, r = cfg.local(m, s, x); if (!r) return;
+  sending = true;
+  latest = { ...s, moves: [...s.moves, x], state: r.state, turn: r.over ? -1 : r.turn };
+  run();
+  try {
+    const n = await rpc('wv_b_move', { p_secret: who.player.secret, p_code: code, p_match: s.match, p_n: s.moves.length, p_move: x });
+    sending = false; accept(n); poke();
+  } catch (e) {
+    toast(nice(e));
+    while (running) await wait(60);
+    latest = s; try { latest = await fetchState(); } catch {}
+    sending = false; snap(latest);
+  }
+  if (!running) paint();
+}
+async function next(b) {
+  b.disabled = true;
+  try { accept(await rpc('wv_b_next', { p_secret: who.player.secret, p_code: code, p_match: latest.match })); poke(); } catch (e) { toast(nice(e)); b.disabled = false; }
+}
+const fetchState = () => rpc('wv_b_state', { p_secret: who.player ? who.player.secret : null, p_code: code });
+async function refresh() { if (!code || sending) return; try { const s = await fetchState(); if (!sending) accept(s); } catch {} }
+
+// ---------- everything around the board ----------
+// Replace a block only when its content changed, so polls never restart animations or drop focus.
+function swap(box, kids) {
+  const k = kids.map(x => x.outerHTML).join('');
+  if (box._k !== k) { box._k = k; box.replaceChildren(...kids); }
+}
+function paint() {
+  const s = latest, mine = m.seat();
+  if (shown) cfg.paint(m, m.ready());
+  $('#matchTag').textContent = 'Match ' + s.match;
+  [['#plateBot', mine], ['#plateTop', 1 - mine]].forEach(([sel, x]) => {
+    const p = $(sel), pl = s.players[x], on = !!pl && pl.online, turn = !s.finished && !!s.players[1] && s.turn === x;
+    p.dataset.seat = x; p.classList.toggle('on', on); p.classList.toggle('turn', turn);
+    p.querySelector('.who').textContent = !pl ? 'Waiting for a rival' : m.playing() && x === mine ? `${pl.name} (you)` : pl.name;
+    p.querySelector('.note').textContent = !pl ? '' : turn ? 'To move' : on ? '' : 'Away';
+  });
+  status(s, mine);
+  if (!running) record(s, mine);
+  $('#resign').hidden = !(m.playing() && !s.finished && s.players[1]);
+}
+function status(s, mine) {
+  const kids = [];
+  if (!s.players[1]) {
+    kids.push(el('span', '', 'Send your rival the link. The match starts when they open it.'));
+    const l = el('button', 'btn primary', 'Copy invite link'); l.onclick = () => link(false); kids.push(l);
+  } else if (s.finished && !running) {
+    const w = s.winner;
+    const head = s.ended !== 'resigned' ? cfg.result(m, s) : !m.playing() ? `${m.nameOf(1 - w)} resigned — ${m.nameOf(w)} wins` : w === mine ? `${m.nameOf(1 - mine)} resigned — you win` : 'You resigned';
+    const r = el('div', 'result', el('span', 'head', head));
+    if (m.playing()) { const n = el('button', 'btn primary', 'Next match →'); n.onclick = () => next(n); r.append(n); }
+    kids.push(r);
+  } else if (s.finished || s.turn === -1) kids.push(el('span', '', cfg.ending || ''));
+  else if (!m.playing()) kids.push(el('span', '', `Spectating — ${m.nameOf(s.turn)} to move`));
+  else if (s.turn === mine) kids.push(el('span', '', el('strong', '', 'Your move'), ' — ' + cfg.hint));
+  else kids.push(el('span', '', s.players[1 - mine].online ? `${m.nameOf(1 - mine)} is thinking` : `${m.nameOf(1 - mine)} is away. The match will keep until they are back.`));
+  swap($('#status'), kids);
+}
+function record(s, mine) {
+  $('#minePanel').hidden = !m.playing();
+  if (!m.playing()) return swap($('#h2h'), [el('p', 'empty', s.players[1] ? `In this room: ${m.nameOf(0)} ${s.tally.w}, ${m.nameOf(1)} ${s.tally.l}, ties ${s.tally.t}` : 'Waiting for players')]);
+  const stats = el('a', '', 'All your stats'); stats.href = '../stats/';
+  if (!s.h2h) swap($('#h2h'), [el('p', 'empty', 'Your record against each rival shows up here once they join.')]);
+  else {
+    const a = s.all, h = s.h2h, more = a.w + a.l + a.t > h.w + h.l + h.t;
+    swap($('#h2h'), [el('div', 'vs', el('div', 'who', `You vs ${m.nameOf(1 - mine)}`), VS.wtl(h)), el('p', 'allgames', more ? `Across all games: ${a.w} won, ${a.t} tied, ${a.l} lost. ` : '', stats)]);
+  }
+  const t = s.totals;
+  if (!t.played) return swap($('#mine'), [el('p', 'empty', 'Finish a match to start your record.')]);
+  const d = el('dl', 'nums');
+  [['Matches', t.played], ...cfg.nums(t)].forEach(([k, v]) => { if (v != null) d.append(el('dt', '', k), el('dd', '', v)); });
+  swap($('#mine'), [VS.form(t.form), d]);
+}
+const link = w => VS.copy(`${location.origin}${location.pathname}?room=${code}${w ? '&watch=1' : ''}`, w ? 'Spectator link copied' : 'Invite link copied');
+$('#roomChip').onclick = () => link(watchOnly);
+$('#watchCopy').onclick = () => link(true);
+$('#resign').onclick = async e => {
+  const b = e.currentTarget;
+  if (Date.now() - armed > 4000) { armed = Date.now(); b.textContent = 'Sure? Counts as a loss'; setTimeout(() => { b.textContent = 'Resign'; }, 4000); return; }
+  armed = 0; b.textContent = 'Resign';
+  try { accept(await rpc('wv_b_resign', { p_secret: who.player.secret, p_code: code, p_match: latest.match })); poke(); } catch (err) { toast(nice(err)); }
+};
+
+// ---------- rooms and boot ----------
+function enter(s) {
+  if (s.game !== cfg.id) { const g = VS_GAMES.find(x => x.id === s.game); location.replace(`../${g.path}?room=${s.code}${watchOnly ? '&watch=1' : ''}`); return; }
+  code = s.code; latest = s;
+  history.replaceState(null, '', `?room=${code}${watchOnly ? '&watch=1' : ''}`);
+  $('#home').hidden = true; $('#game').hidden = false; $('#roomCode').textContent = code;
+  if (!m.playing()) toast('You are watching this match');
+  cfg.build(m); run();
+  poke = VS.live('wvb:' + code, refresh); setInterval(refresh, 4000);
+  if (cfg.layout) new ResizeObserver(() => { if (!running && shown) cfg.layout(m); }).observe(m.table);
+}
+async function join(c) {
+  try { enter(await rpc('wv_b_join', { p_secret: who.player.secret, p_code: c })); }
+  catch (e) { if (e.message !== 'room not found') throw e; await VS.goRoom(c, '../'); }
+}
+async function watch(c) {
+  watchOnly = true; code = c;
+  try { enter(await fetchState()); } catch (e) { watchOnly = false; code = null; if (e.message !== 'room not found') throw e; await VS.goRoom(c, '../', true); }
+}
+const create = async () => enter(await rpc('wv_b_create', { p_secret: who.player.secret, p_game: cfg.id }));
+async function go(fn, needName) {
+  const bs = [$('#createBtn'), $('#joinBtn'), $('#watchBtn')]; bs.forEach(b => { b.disabled = true; });
+  try { if (needName) await VS.ensurePlayer($('#nameIn').value); await fn(); } catch (e) { toast(nice(e)); if (needName && !who.player) $('#nameIn').focus(); }
+  bs.forEach(b => { b.disabled = false; });
+}
+const typed = fn => { const c = $('#codeIn').value.trim().toUpperCase(); if (c.length < 5) toast('Enter the 5-letter room code'); else fn(c); };
+$('#createBtn').onclick = () => go(create, true);
+$('#joinBtn').onclick = () => typed(c => go(() => join(c), true));
+$('#watchBtn').onclick = () => typed(c => go(() => watch(c), false));
+$('#codeIn').onkeydown = e => { if (e.key === 'Enter') $('#joinBtn').click(); };
+$('#nameIn').onkeydown = e => { if (e.key === 'Enter') (room ? $('#joinBtn') : $('#createBtn')).click(); };
+VS.settingsButton($('#gear'), async () => { await refresh(); poke(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { document.title = TITLE; refresh(); } });
+
+(async () => {
+  await VS.checkPlayer();
+  if (who.player) $('#nameIn').value = who.player.name;
+  try {
+    if (room && q.has('watch')) return await watch(room);
+    if (room && who.player) return await join(room);
+    if (q.has('new') && who.player) return await create();
+  } catch (e) { toast(nice(e)); history.replaceState(null, '', location.pathname); }
+  if (room && !who.player) { $('#codeIn').value = room; const p = $('#invite'); p.hidden = false; p.textContent = `You’ve been challenged in room ${room}. Pick a name and hit Join.`; }
+  $('#home').hidden = false;
+  if (!who.player) $('#nameIn').focus();
+})();
+};
