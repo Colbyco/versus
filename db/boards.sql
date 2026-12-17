@@ -729,6 +729,7 @@ begin
     'four', wv_b_totals(pid, 'four'),
     'tiles', wv_b_totals(pid, 'tiles'),
     'checkers', wv_b_totals(pid, 'checkers'),
+    'chess', wv_b_totals(pid, 'chess'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,

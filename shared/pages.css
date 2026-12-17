@@ -9,7 +9,7 @@
 #games{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:18px}
 .gcard{background:var(--panel);border:1px solid var(--line);border-radius:22px;overflow:hidden;display:flex;flex-direction:column;transition:border-color .2s}
 .gcard:hover{border-color:#4a4f76}
-.art{display:grid;place-items:center;padding:14px;background:#171927}.art.words{background:linear-gradient(150deg,#241f4d,#171927)}.art.mancala{background:linear-gradient(150deg,#3b2430,#1b1a2a)}.art.four{background:linear-gradient(150deg,#3a2c1f,#1b1a2a)}.art.tiles{background:linear-gradient(150deg,#1b3d42,#1b1a2a)}.art.checkers{background:linear-gradient(150deg,#42263a,#1b1a2a)}.art.chess{background:linear-gradient(150deg,#332a5e,#1b1a2a)}.art.sketch{background:linear-gradient(150deg,#2a2f5c,#1b1a2a)}
+.art{display:grid;place-items:center;padding:14px;background:#171927}.art.words{background:linear-gradient(150deg,#241f4d,#171927)}.art.mancala{background:linear-gradient(150deg,#3b2430,#1b1a2a)}.art.four{background:linear-gradient(150deg,#3a2c1f,#1b1a2a)}.art.tiles{background:linear-gradient(150deg,#1b3d42,#1b1a2a)}.art.checkers{background:linear-gradient(150deg,#42263a,#1b1a2a)}.art.chess{background:linear-gradient(150deg,#332a5e,#1b1a2a)}
 .art svg{width:100%;max-width:340px;display:block}
 .gcard .body{padding:18px;display:flex;flex-direction:column;gap:8px;flex:1}
 .gcard h3{margin:0;font-size:21px;font-weight:900}
