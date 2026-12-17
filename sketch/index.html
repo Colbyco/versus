@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sketch Versus · Versus</title>
+<meta name="description" content="Draw it, guess it, beat your friends. A live drawing game for 2 to 8 players.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23fffdf7'/%3E%3Cpath d='M6 21c4-12 8-12 9-4s5 6 11-6' fill='none' stroke='%237c6cff' stroke-width='4.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="../shared/base.css">
+<link rel="stylesheet" href="../shared/match.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="fx" aria-hidden="true"></div>
+<main id="home" hidden>
+  <a class="chip" href="../">← All games</a>
+  <h1 class="mark big">SKETCH<span>VERSUS</span></h1>
+  <p class="tag">One draws, everyone else guesses. Be quick: early guesses score more.</p>
+  <div class="card">
+    <label for="nameIn">Your name</label>
+    <input id="nameIn" maxlength="16" autocomplete="nickname" placeholder="e.g. Sam" spellcheck="false">
+    <p id="invite" class="invite" hidden></p>
+    <button id="createBtn" class="btn primary">Start a room</button>
+    <div class="or"><span>or join with a code</span></div>
+    <div class="joinrow">
+      <input id="codeIn" maxlength="5" placeholder="CODE" autocomplete="off" spellcheck="false" aria-label="Room code">
+      <button id="joinBtn" class="btn">Join</button>
+      <button id="watchBtn" class="btn" title="Watch this room without playing">Watch</button>
+    </div>
+  </div>
+</main>
+<div id="game" hidden>
+  <header>
+    <a class="chip" href="../" title="All games" aria-label="All games">←<span class="wide">All games</span></a>
+    <span class="mark">SKETCH<span>VERSUS</span></span>
+    <span id="matchTag" class="chip quiet"></span>
+    <span class="grow"></span>
+    <button id="roomChip" class="chip" title="Copy link"><span class="wide">Room</span><b id="roomCode"></b></button>
+    <button id="gear" class="icon"></button>
+  </header>
+  <div class="layout">
+    <section id="center">
+      <div id="bar"><span id="turnTag"></span><div id="word" role="status" aria-live="polite"></div><b id="clock" role="timer"></b></div>
+      <div id="stage">
+        <div id="time"><i></i></div>
+        <canvas id="paper" aria-label="Drawing"></canvas>
+        <div id="cover" hidden></div>
+      </div>
+      <div id="controls">
+        <div id="tools" hidden>
+          <div id="colors" role="radiogroup" aria-label="Color"></div>
+          <div id="sizes" role="radiogroup" aria-label="Brush size"></div>
+          <div id="edits"><button id="undo" class="btn" title="Undo (Ctrl+Z)">Undo</button><button id="clear" class="btn">Clear</button></div>
+        </div>
+        <form id="guess" hidden><input id="guessIn" maxlength="40" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="send" placeholder="Type your guess" aria-label="Your guess"><button class="btn primary">Guess</button></form>
+        <p id="note" hidden></p>
+      </div>
+      <section id="gallery" hidden><h2>The drawings</h2><div></div></section>
+    </section>
+    <aside id="record">
+      <section class="panel" id="people"><h2>Players</h2><ol id="players"></ol></section>
+      <section class="panel" id="chat" hidden><h2>Guesses</h2><div id="log" role="log"></div></section>
+      <section class="panel" id="h2hPanel"><h2>Head to head</h2><div id="h2h"></div></section>
+      <section class="panel" id="minePanel"><h2>Your Sketch Versus</h2><div id="mine"></div></section>
+      <section class="panel"><h2>How to play</h2><ul class="rules">
+        <li>When it is your turn, pick one of three words and draw it. No letters or numbers.</li>
+        <li>Everyone else types guesses. A right answer scores <b>50 to 100</b>: the sooner, the more.</li>
+        <li>The artist earns up to <b>50</b>, shared out by how many people got it.</li>
+        <li>Harder words add <b>10</b> or <b>20</b> for everyone who scores.</li>
+        <li>You have 80 seconds. A letter or two is given away in the second half.</li>
+        <li>Two players draw three times each, three or four draw twice, more draw once.</li>
+      </ul><div class="foot"><button id="watchCopy" class="linkbtn">Copy spectator link</button></div></section>
+    </aside>
+  </div>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="../shared/games.js"></script>
+<script src="../shared/core.js"></script>
+<script src="ink.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

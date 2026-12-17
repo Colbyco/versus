@@ -19,7 +19,7 @@ window.VS = (() => {
     if (!r.ok) { let m = 'Something went wrong'; try { m = JSON.parse(t).message || m; } catch {} throw new Error(m); }
     return t ? JSON.parse(t) : null;
   }
-  const nice = e => ({ 'room not found': 'No room with that code', 'unknown player': 'Player not recognised', 'Failed to fetch': 'Connection problem — try again', 'no rival yet': 'Waiting for someone to join first', 'match over': 'That match is over' }[e.message] || e.message);
+  const nice = e => ({ 'room not found': 'No room with that code', 'unknown player': 'Player not recognised', 'Failed to fetch': 'Connection problem — try again', 'no rival yet': 'Waiting for someone to join first', 'match over': 'That match is over', 'room full': 'That room is full' }[e.message] || e.message);
 
   let box;
   function toast(msg, cls) {
@@ -73,13 +73,16 @@ window.VS = (() => {
   async function copy(text, msg) { try { await navigator.clipboard.writeText(text); toast(msg); } catch { prompt('Copy this', text); } }
 
   // Realtime "something changed" pokes. Pages also poll, so this is only for speed.
-  function live(topic, onPoke) {
+  // on: { event: handler } for a game's own messages, sent with the returned poke's .send(event, payload).
+  function live(topic, onPoke, on = {}) {
     try {
       const c = window.supabase.createClient(BASE, KEY, { auth: { persistSession: false } }).channel(topic, { config: { broadcast: { self: false } } });
       const poke = () => { try { c.send({ type: 'broadcast', event: 'poke', payload: {} }); } catch {} };
+      poke.send = (event, payload) => { try { c.send({ type: 'broadcast', event, payload }); } catch {} };
+      for (const k in on) c.on('broadcast', { event: k }, m => on[k](m.payload));
       c.on('broadcast', { event: 'poke' }, onPoke).subscribe(st => { if (st === 'SUBSCRIBED') poke(); });
       return poke;
-    } catch { return () => {}; }
+    } catch { const none = () => {}; none.send = none; return none; }
   }
 
   const GEAR = '<svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8" cy="17" r="2" fill="none" stroke="currentColor" stroke-width="2"/></svg>';

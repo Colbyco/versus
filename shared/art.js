@@ -44,4 +44,9 @@ window.VS_ART = {
     }
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  sketch: `<svg viewBox="0 0 320 140" aria-hidden="true"><rect x="62" y="11" width="196" height="124" rx="10" fill="#34374f"/><rect x="62" y="6" width="196" height="124" rx="10" fill="#fffdf7"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="5"><path stroke="#22222e" d="M92 92c-3-22 12-37 34-36 20 1 33 12 33 29 0 15-13 24-34 24-20 0-31-6-33-17z"/><path stroke="#22222e" d="M96 70l-3-24 18 12M139 59l17-15 1 26"/>
+    <path stroke="#ff7fb2" d="M121 86l5 5 5-5"/><path stroke="#22222e" d="M111 77v1M141 77v1"/><path stroke="#22222e" stroke-width="3.5" d="M101 88l-20-3M102 94l-19 4M150 88l20-4M149 94l20 3"/>
+    <path stroke="#ff8a2b" d="M200 31c10-4 22 3 22 14s-10 18-20 15-15-25-2-29z"/><path stroke="#ff8a2b" d="M186 30l-5-6M179 47l-9 1M228 25l6-7M235 47l9 2M210 71l1 8"/><path stroke="#5cc53f" d="M170 118c8-9 15-9 22-1s16 7 24-1 14-7 21 0"/></g>
+    <g transform="rotate(-38 228 92)"><rect x="212" y="86" width="46" height="11" rx="3" fill="#7c6cff"/><path d="M212 86l-13 5.500 13 5.500z" fill="#f3c79c"/><path d="M203 89.300l-4 2.200 4 2.200z" fill="#22222e"/></g></svg>`,
 };
