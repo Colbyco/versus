@@ -28,7 +28,7 @@ async function lobby() {
   const open = l.open.filter(o => game(o.game));
   $('#openWrap').hidden = !open.length;
   $('#open').replaceChildren(...open.map(o => {
-    const a = el('a', 'openrow' + (o.my_turn ? ' mine' : ''), el('b', '', game(o.game).name), el('span', '', 'vs ' + o.rival), el('span', 'turn', o.my_turn === null ? 'Room ' + o.code : o.game === 'sort' ? (o.my_turn ? 'Yours to finish' : 'Waiting on them') : o.my_turn ? 'Your move' : 'Their move'));
+    const a = el('a', 'openrow' + (o.my_turn ? ' mine' : ''), el('b', '', game(o.game).name), el('span', '', 'vs ' + o.rival), el('span', 'turn', o.my_turn === null ? 'Room ' + o.code : ['sort', 'sol'].includes(o.game) ? (o.my_turn ? 'Yours to finish' : 'Waiting on them') : o.my_turn ? 'Your move' : 'Their move'));
     a.href = `${game(o.game).path}?room=${o.code}`; return a;
   }));
 }

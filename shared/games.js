@@ -9,4 +9,5 @@ window.VS_GAMES = [
   { id: 'chess', name: 'Chess', path: 'chess/', blurb: 'The classic. Corner the king, live or one move at a time.', meta: ['2 players', 'Live or come back later'] },
   { id: 'sort', name: 'Color Sort', path: 'sort/', blurb: 'Same tubes, same colors. Sort them in fewer moves than your rival.', meta: ['2 players', 'Live or come back later'] },
   { id: 'crib', name: 'Cribbage', path: 'crib/', blurb: 'Fifteens, pairs and runs. Peg your way to 121 before your rival.', meta: ['2 players', 'Live or come back later'] },
+  { id: 'sol', name: 'Solitaire', path: 'sol/', blurb: 'One deal, two tables. Get more cards home than your rival.', meta: ['2 players', 'Live or come back later'] },
 ];

@@ -15,6 +15,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `chess/` | Chess, full rules with draw offers, no clock |
 | `sort/` | Color Sort, a tube-sorting race for fewest moves |
 | `crib/` | Cribbage, two players, six cards, first to 121 |
+| `sol/` | Solitaire (Klondike), the same deal for both players |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
 | `db/` | Database tables and functions (`words.sql`, then `boards.sql`) |
@@ -34,6 +35,8 @@ Chess rules exist twice, in `chess/engine.js` and in `wv_chess_*`. Both give the
 Color Sort has no turns: both players sort the same tubes at once. `shared/match.js` supports that with `race: true`, and the browser saves its whole move list through `wv_sort_play`. Until you finish, `wv_b_view` only tells you how many tubes your rival has sorted. Boards come from `db/sort_boards.txt`, where the number is the proven shortest solution; the rules exist in both `sort/engine.js` and `wv_sort_run`.
 
 Cribbage also uses `race: true`, because both players discard at once. Its rules live only on the server (`wv_crib_apply`, through `wv_crib_play`): it deals, calls "go", counts the hands and deals again. Each hand keeps a log, and `crib/app.js` draws the table from that log, one entry at a time. `wv_b_view` holds back the hands, the crib and the starter; spectators see card backs. A room can switch on "count your own" (`wv_crib_option`): the hands are then counted in a `count` phase, where each player says what their cards are worth and the rival can take what was missed.
+
+Solitaire is a third `race: true` game. Both players get one Klondike deal and save their whole move list through `wv_sol_play`; the rules exist in both `sol/engine.js` and `wv_sol_run`. The deal stays on the server: each player is sent only the cards their own moves have turned over, and sees the other table once their own game is finished. More cards on the foundations wins, then fewer moves.
 
 ## Adding a turn-based game
 

@@ -54,6 +54,13 @@ window.VS_ART = {
     });
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  sol: (() => {
+    const face = (x, y, r, s, red) => `<g transform="translate(${x} ${y})"><rect width="34" height="48" rx="5" fill="#f6f3ea" stroke="#0003"/><text x="4" y="15" font-size="14" font-weight="800" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${r}</text><text x="17" y="41" font-size="22" text-anchor="middle" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${s}</text></g>`;
+    const back = (x, y) => `<rect x="${x}" y="${y}" width="34" height="48" rx="5" fill="#5b4fd0" stroke="#f6f3ea" stroke-width="2.500"/>`;
+    const T = [['K', '♠'], ['9', '♥', 1], ['Q', '♦', 1], ['5', '♣'], ['J', '♥', 1], ['7', '♠']]; let o = '';
+    T.forEach((c, i) => { const x = 40 + i * 42; for (let j = 0; j < i; j++) o += back(x, 14 + j * 9); o += face(x, 14 + i * 9, ...c); if (i === 2) o += face(x, 14 + i * 9 + 16, 'J', '♣'); });
+    return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
+  })(),
   crib: (() => {
     const hole = (x, y) => `<circle cx="${x}" cy="${y}" r="2.200" fill="#0006"/>`, card = (x, y, a, r, s, red) => `<g transform="translate(${x} ${y}) rotate(${a})"><rect x="-23" y="-33" width="46" height="66" rx="6" fill="#f6f3ea"/><text x="-17" y="-13" font-size="19" font-weight="800" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${r}</text><text x="0" y="20" font-size="26" text-anchor="middle" fill="${red ? '#d0263c' : '#1b1c26'}">${s}</text></g>`;
     let o = '<rect x="22" y="92" width="276" height="36" rx="12" fill="#8a5a33"/>';
