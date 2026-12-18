@@ -95,7 +95,7 @@ function draw() {
   });
 }
 const mini = (c, cls) => { const e = el('span', `mc s${suit(c)} ${cls || ''}`, short(c)); e.setAttribute('aria-label', long(c)); return e; };
-const KIND = { fifteen: 'Fifteens', pair: 'Pairs', run: 'Runs', flush: 'Flush', nobs: 'Jack of the turned-up suit' };
+const KIND = { fifteen: 'Fifteens', pair: 'Pairs', onepair: 'Pair', three: 'Three of a kind', four: 'Four of a kind', run: 'Runs', flush: 'Flush', nobs: 'Jack of the turned-up suit' };
 const other = s => isMe(1 - s) ? 'you' : m.nameOf(1 - s);
 // What happened when a player counted their own cards (e), and what the rival's second look (j) found.
 function story(e, j) {
@@ -107,7 +107,11 @@ function story(e, j) {
 }
 function section(e, v) {
   const j = e.t === 'claim' ? v.judged.find(x => x.k === e.k && x.o === e.s) : null, parts = e.parts || (j && j.parts), sum = {};
-  if (parts) parts.forEach(p => { sum[p.w] = (sum[p.w] || 0) + p.n; });
+  // Three of a rank is three pairs and four is six; they are named for what they are, and plain pairs stay together.
+  if (parts) {
+    const ranks = {}; parts.forEach(p => { if (p.w === 'pair') ranks[p.c[0] >> 2] = (ranks[p.c[0] >> 2] || 0) + 1; });
+    parts.forEach(p => { const k = p.w !== 'pair' ? p.w : ranks[p.c[0] >> 2] === 6 ? 'four' : ranks[p.c[0] >> 2] === 3 ? 'three' : sum.pair || Object.values(ranks).filter(n => n === 1).length > 1 ? 'pair' : 'onepair'; sum[k] = (sum[k] || 0) + p.n; });
+  }
   const why = parts ? Object.keys(sum).map(w => `${KIND[w]} ${sum[w]}`).join(' · ') || 'Nothing to count' : '';
   return el('div', 'count', el('b', 't', `${whose(e.s)} ${e.k}`), el('b', 'n', e.n),
     el('span', 'cs', ...e.c.slice().sort((a, b) => a - b).map(c => mini(c)), mini(v.cut.c, 'cut')),
