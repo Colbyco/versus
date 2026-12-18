@@ -1,0 +1,22 @@
+/* The board is --w tiles by --h; hue/app.js places each tile by percent, so swaps slide. */
+#table{--w:6;--h:8;position:relative;width:min(100%,400px,calc(58vh*var(--w)/var(--h)));aspect-ratio:var(--w)/var(--h);margin:0 auto;border-radius:10px;overflow:hidden;touch-action:manipulation;user-select:none;-webkit-user-select:none;box-shadow:0 6px 24px #0006}
+.tile{position:absolute;width:calc(100.4%/var(--w));height:calc(100.4%/var(--h));border:0;padding:0;margin:0;cursor:default;transition:left .24s cubic-bezier(.3,0,.2,1),top .24s cubic-bezier(.3,0,.2,1),scale .14s,border-radius .14s}
+.tile.can{cursor:pointer}
+.tile.pin:after{content:"";position:absolute;left:50%;top:50%;width:14%;aspect-ratio:1;translate:-50% -50%;border-radius:50%;background:#0000008c}
+.tile.sel{scale:.82;border-radius:16%;z-index:3;box-shadow:0 0 0 3px #fff,0 6px 16px #0009}
+.tile:focus-visible{outline:3px solid #fff;outline-offset:-3px;z-index:4}
+.tile.no{animation:no .28s}
+@keyframes no{25%{translate:-4px 0}75%{translate:4px 0}}
+.won .tile{animation:won .5s calc(var(--i)*45ms) ease-in-out}
+@keyframes won{50%{scale:.8;border-radius:22%}}
+
+#tools{display:flex;justify-content:center;align-items:center;gap:8px;flex-wrap:wrap;min-height:40px}
+#tools .btn{padding:8px 14px}
+#tools .btn[aria-pressed=true]{background:#3b3570;border-color:#7c6cff}
+.mini{display:grid;max-width:150px;border-radius:6px;overflow:hidden;margin-top:10px}.mini i{aspect-ratio:1}
+
+#center{width:min(100%,620px);margin:0 auto}
+#status{min-height:62px}
+.layout{grid-template-columns:minmax(0,620px) 290px}
+@media (max-width:1060px){.layout{grid-template-columns:minmax(0,820px)}}
+@media (prefers-reduced-motion:reduce){.tile{transition:none}.tile.no,.won .tile{animation:none}}

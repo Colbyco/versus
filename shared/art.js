@@ -54,6 +54,13 @@ window.VS_ART = {
     });
     return `<svg viewBox="0 0 320 140" aria-hidden="true">${o}</svg>`;
   })(),
+  hue: (() => {
+    const C = [[242, 163, 58], [232, 72, 110], [73, 220, 203], [124, 108, 255]], W = 8, H = 4, S = 30, at = (x, y) => { const u = x / (W - 1), v = y / (H - 1); return 'rgb(' + [0, 1, 2].map(i => Math.round((C[0][i] * (1 - u) + C[1][i] * u) * (1 - v) + (C[2][i] * (1 - u) + C[3][i] * u) * v)).join(',') + ')'; };
+    const swap = { '2,1': [5, 2], '5,2': [2, 1], '6,0': [1, 3], '1,3': [6, 0] }; let o = '';
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const s = swap[x + ',' + y] || [x, y]; o += `<rect x="${40 + x * S}" y="${10 + y * S}" width="${S + .5}" height="${S + .5}" fill="${at(...s)}"/>`; }
+    [[0, 0], [W - 1, 0], [0, H - 1], [W - 1, H - 1]].forEach(([x, y]) => { o += `<circle cx="${40 + x * S + S / 2}" cy="${10 + y * S + S / 2}" r="3" fill="#0008"/>`; });
+    return `<svg viewBox="0 0 320 140" aria-hidden="true"><clipPath id="hueclip"><rect x="40" y="10" width="240" height="120" rx="10"/></clipPath><g clip-path="url(#hueclip)">${o}</g></svg>`;
+  })(),
   sol: (() => {
     const face = (x, y, r, s, red) => `<g transform="translate(${x} ${y})"><rect width="34" height="48" rx="5" fill="#f6f3ea" stroke="#0003"/><text x="4" y="15" font-size="14" font-weight="800" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${r}</text><text x="17" y="41" font-size="22" text-anchor="middle" fill="${red ? '#d0263c' : '#1b1c26'}" font-family="system-ui,sans-serif">${s}</text></g>`;
     const back = (x, y) => `<rect x="${x}" y="${y}" width="34" height="48" rx="5" fill="#5b4fd0" stroke="#f6f3ea" stroke-width="2.500"/>`;

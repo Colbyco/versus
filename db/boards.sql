@@ -222,6 +222,9 @@ returns jsonb language sql immutable set search_path to 'public' as $$
   select case when p_game = 'sort' then jsonb_build_object('b', p_state->'b', 'v', p_state->'v', 'par', case when p_finished then p_state->'par' end,
     'p', (select jsonb_agg(case when p_finished or p_seat is null or i = p_seat or (p_state#>>array['p', p_seat::text, 'done'])::boolean then p_state->'p'->i
        else jsonb_build_object('k', p_state->'p'->i->'k', 'done', p_state->'p'->i->'done') end order by i) from generate_series(0, 1) i))
+    when p_game = 'hue' then (p_state - 'par' - 'p') || jsonb_build_object('par', case when p_finished then p_state->'par' end,
+      'p', (select jsonb_agg(case when p_finished or p_seat is null or i = p_seat or (p_state#>>array['p', p_seat::text, 'done'])::boolean then p_state->'p'->i
+       else jsonb_build_object('n', p_state->'p'->i->'n', 'done', p_state->'p'->i->'done') end order by i) from generate_series(0, 1) i))
     when p_game = 'sol' then jsonb_build_object('v', p_state->'v', 'p', (select jsonb_agg(case when p_finished or i = p_seat
         or (p_seat is not null and ((p_state#>>array['p', p_seat::text, 'done'])::boolean or (p_state#>>array['p', p_seat::text, 'stop'])::boolean)) then p_state->'p'->i
        else jsonb_build_object('k', p_state->'p'->i->'k', 'done', p_state->'p'->i->'done', 'stop', p_state->'p'->i->'stop') end order by i) from generate_series(0, 1) i))
@@ -670,6 +673,62 @@ begin
     'done', (select bool_and(u = '' or (length(u) = 4 and rtrim(u, left(u, 1)) = '')) from unnest(t) u));
 end $$;
 
+-- ---------- rules: Gradient ----------
+-- A 6 by 8 board of tiles that blend between four corner colors, scrambled. Both players put the same board back in order at once; fewest swaps wins,
+-- so like Color Sort it has no turns and its own save function, wv_hue_play. state.c is the corner colors (top left, top right, bottom left, bottom right),
+-- state.pin marks the tiles that never move, and state.b[place] is the tile there at the start: a tile is the number of the place where it belongs,
+-- counted along the rows from 0. par is the fewest swaps that can do it. The palettes were picked so that no two tiles of a board look alike.
+create or replace function public.wv_hue_init()
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
+declare pals text[] := array[
+    '9c4507,50c63a,6f1d86,276697', '2f94cd,68c627,c912c4,f01b63', 'f88d73,7828a2,c4f40e,55c1e2', '1bccc3,e2ca25,3e58e9,ed407f', '8bbedd,451a92,2f912b,e67b4b', 'b91892,dda674,129ce0,74ee6a',
+    '2e2284,1fa9f9,e08a5d,c1d633', 'de63a1,48d34b,4735f1,84eafa', 'f71d33,ae1b88,50881b,76cedd', 'f13516,5a9228,d15399,37adf4', 'ed5f7c,fb6be6,7cf831,3fcef1', 'dd5b6a,b6d364,093bbb,6be0f2',
+    '86d4f1,743bd5,3fef9c,de6642', '159687,c28bd9,ecc614,ee5a49', 'ed38b2,621ec5,9a6307,50e2a4', 'e62876,b570e9,d9ec09,6fea7c', 'd7a86d,77d97b,dc13c2,51a4d4', 'e86ff8,941341,4bc2d6,a9c443',
+    '0609ac,e06c3e,42c4aa,cef820', 'dd0c16,82c42a,1121af,e588f3', 'ccdb39,67e89a,bb3a2e,e195d2', 'faee55,ea77b7,17aeae,593dea', '827ef9,e2397f,237f8c,cdf450', '6e9cde,6b2ba0,52d041,b85925',
+    '7caeea,f456d4,45df7c,b9500e', '53ced6,e0bf44,231dc4,ab2d86', '80a110,28af95,953e1f,bb52df', '21209c,ec62ac,0ad5f3,3ce73c', '5419f2,4b96ee,892525,13a428', '911378,842fe5,e0e689,24ece2',
+    '7142c2,e282af,56f1cd,60c449', 'b27238,701587,76f5b3,48d3f2', 'd07648,7b2185,77dc86,83cdfa', 'ea4aab,4c1daf,9df866,2f975d', '98432b,d2e440,cc2aae,6a8dd9', '86b926,15f1f1,ed6b50,9f1ea8',
+    'cf84e7,f3600e,76d9e6,cad756', '6cc811,6be1dc,82232f,9e3fd3', 'c525a5,bd561f,07e8ef,7df893', '42c28b,f1dc0c,ea39e7,9f3013', '2e0b9b,19daec,d17280,a9f71d', '3eb4e5,48ee78,2438c5,ef5345',
+    'a71135,92bb08,bf27f0,0cc8c7', '3479be,b02ff5,bac851,c8521c', '6fe1ca,60ec70,4d25be,d92655', '25a649,932f24,6b9ed3,cf23c0', 'd7d64d,1b8956,a93e2e,d18ee4', '14abd4,efe04c,261fdc,e86034'];
+  c text[] := string_to_array(pals[1 + floor(random() * array_length(pals, 1))::int], ','); pat int := floor(random() * 5)::int;
+  pin text := ''; free int[] := '{}'; sh int[]; b int[] := array_fill(0, array[48]); x int; y int; fixed boolean; n int; cyc int := 0; seen boolean[] := array_fill(false, array[48]); j int; one jsonb;
+begin
+  if random() < .5 then c := array[c[2], c[1], c[4], c[3]]; end if;
+  if random() < .5 then c := array[c[3], c[4], c[1], c[2]]; end if;
+  for i in 0..47 loop
+    x := i % 6; y := i / 6;
+    fixed := case pat when 0 then x in (0, 5) and y in (0, 7) when 1 then x in (0, 5) or y in (0, 7) when 2 then y in (0, 7) when 3 then x in (0, 5)
+      else (x in (0, 5) and y in (0, 7)) or (x in (2, 3) and y in (3, 4)) end;
+    pin := pin || case when fixed then '1' else '0' end; b[i + 1] := i;
+    if not fixed then free := free || i; end if;
+  end loop;
+  n := array_length(free, 1);
+  loop   -- shuffle the loose tiles until none is left where it belongs
+    select array_agg(f order by random()) into sh from unnest(free) f;
+    exit when not exists (select 1 from generate_series(1, n) k where sh[k] = free[k]);
+  end loop;
+  for k in 1..n loop b[free[k] + 1] := sh[k]; end loop;
+  for k in 1..n loop   -- every loop of tiles that sit in each other's places takes one swap less than it has tiles
+    j := free[k];
+    if not seen[j + 1] then cyc := cyc + 1; while not seen[j + 1] loop seen[j + 1] := true; j := b[j + 1]; end loop; end if;
+  end loop;
+  one := jsonb_build_object('m', '[]'::jsonb, 'n', 0, 'done', false, 'v', 0);
+  return jsonb_build_object('v', 0, 'w', 6, 'h', 8, 'c', to_jsonb(c), 'pin', pin, 'b', to_jsonb(b), 'par', n - cyc, 'p', jsonb_build_array(one, one));
+end $$;
+
+-- Replays a list of [place, place] swaps on a board. Pinned tiles cannot be swapped.
+create or replace function public.wv_hue_run(p_b int[], p_pin text, p_moves jsonb)
+returns jsonb language plpgsql immutable set search_path to 'public' as $$
+declare b int[] := p_b; mv jsonb; f int; g int; t int; n int := array_length(p_b, 1);
+begin
+  for mv in select value from jsonb_array_elements(p_moves) with ordinality o(value, i) order by i loop
+    if mv::text !~ '^\[\d{1,2}, \d{1,2}\]$' then raise exception 'bad move'; end if;
+    f := (mv->>0)::int + 1; g := (mv->>1)::int + 1;
+    if f = g or f > n or g > n or substr(p_pin, f, 1) <> '0' or substr(p_pin, g, 1) <> '0' then raise exception 'bad move'; end if;
+    t := b[f]; b[f] := b[g]; b[g] := t;
+  end loop;
+  return jsonb_build_object('m', p_moves, 'n', jsonb_array_length(p_moves), 'done', not exists (select 1 from generate_series(1, n) i where b[i] <> i - 1));
+end $$;
+
 -- ---------- rules: Solitaire ----------
 -- Klondike, one card at a time from the stock. Both players get the same deal and play it at once, so like Color Sort it has no turns and its own save
 -- function, wv_sol_play. state.deal lists the 52 cards (0-51: rank = c / 4 from ace, suit = c % 4 as spades, hearts, diamonds, clubs) by place in the deal:
@@ -753,6 +812,7 @@ begin
   elsif p_game = 'tiles' then return wv_tiles_init();
   elsif p_game = 'sort' then return wv_sort_init();
   elsif p_game = 'sol' then return wv_sol_init();
+  elsif p_game = 'hue' then return wv_hue_init();
   elsif p_game = 'crib' then return wv_crib_init();
   end if;
   raise exception 'unknown game';
@@ -781,6 +841,7 @@ returns int[] language sql immutable set search_path to 'public' as $$
     when 'sort' then array[jsonb_array_length(p_state#>'{p,0,m}'), jsonb_array_length(p_state#>'{p,1,m}')]
     when 'crib' then array[(p_state#>>'{scores,0}')::int, (p_state#>>'{scores,1}')::int]
     when 'sol' then array[(p_state#>>'{p,0,k}')::int, (p_state#>>'{p,1,k}')::int]
+    when 'hue' then array[(p_state#>>'{p,0,n}')::int, (p_state#>>'{p,1,n}')::int]
     else array[0,0] end
 $$;
 create or replace function public.wv_b_detail(p_game text, p_state jsonb, p_seat int)
@@ -795,6 +856,7 @@ returns jsonb language sql immutable set search_path to 'public' as $$
     when 'chess' then jsonb_build_object('why', p_state->'why', 'white', (p_state->>'white')::int = p_seat, 'moves', ((p_state->>'ply')::int + 1) / 2, 'promo', p_state->'promo'->p_seat)
     when 'tiles' then jsonb_build_object('best', p_state->'best'->p_seat, 'sweeps', p_state->'sweeps'->p_seat)
     when 'sort' then jsonb_build_object('par', p_state->'par', 'solved', p_state->'p'->p_seat->'done')
+    when 'hue' then jsonb_build_object('par', p_state->'par', 'solved', p_state->'p'->p_seat->'done')
     when 'sol' then jsonb_build_object('moves', jsonb_array_length(p_state->'p'->p_seat->'m'), 'cleared', p_state->'p'->p_seat->'done')
     when 'crib' then (p_state->'stat'->p_seat) || jsonb_build_object('deals', p_state->'hand', 'skunk', (p_state->'scores'->>(1 - p_seat))::int < 91)
     else '{}'::jsonb end
@@ -842,6 +904,10 @@ returns jsonb language sql stable security definer set search_path to 'public' a
       'black', count(*) filter (where not (detail->>'white')::boolean), 'bw', count(*) filter (where not (detail->>'white')::boolean and outcome = 'w'),
       'promo', coalesce(sum((detail->>'promo')::int), 0))
     when 'sort' then jsonb_build_object(
+      'avg', round(avg(score) filter (where (detail->>'solved')::boolean), 1), 'best', min(score) filter (where (detail->>'solved')::boolean),
+      'over', round(avg(score - (detail->>'par')::int) filter (where (detail->>'solved')::boolean), 1),
+      'perfect', count(*) filter (where (detail->>'solved')::boolean and score = (detail->>'par')::int))
+    when 'hue' then jsonb_build_object(
       'avg', round(avg(score) filter (where (detail->>'solved')::boolean), 1), 'best', min(score) filter (where (detail->>'solved')::boolean),
       'over', round(avg(score - (detail->>'par')::int) filter (where (detail->>'solved')::boolean), 1),
       'perfect', count(*) filter (where (detail->>'solved')::boolean and score = (detail->>'par')::int))
@@ -990,6 +1056,31 @@ begin
   return wv_b_json(pid, p_code);
 end $$;
 
+-- Gradient: the same, for a list of swaps.
+create or replace function public.wv_hue_play(p_secret uuid, p_code text, p_match int, p_v int, p_moves jsonb)
+returns jsonb language plpgsql security definer set search_path to 'public' as $$
+declare pid uuid := wv_me(p_secret); r wv_b_rooms; seat int; me jsonb; res jsonb; sc int[];
+begin
+  select * into r from wv_b_rooms where code = p_code for update;
+  if not found or r.game <> 'hue' then raise exception 'room not found'; end if;
+  seat := case when pid = r.p0 then 0 when pid = r.p1 then 1 end;
+  if seat is null then raise exception 'not in room'; end if;
+  if r.finished or r.match_no <> p_match then raise exception 'match over'; end if;
+  me := r.state->'p'->seat;
+  if (me->>'v')::int = p_v + 1 and me->'m' = p_moves then return wv_b_json(pid, p_code); end if;   -- a retry whose first answer got lost
+  if (me->>'done')::boolean or (me->>'v')::int is distinct from p_v then raise exception 'out of sync'; end if;
+  if jsonb_typeof(p_moves) is distinct from 'array' or jsonb_array_length(p_moves) > 600 then raise exception 'bad move'; end if;
+  res := wv_hue_run(wv_ints(r.state->'b'), r.state->>'pin', p_moves) || jsonb_build_object('v', p_v + 1);
+  update wv_b_rooms set state = jsonb_set(jsonb_set(state, array['p', seat::text], res), '{v}', to_jsonb((state->>'v')::int + 1)), updated_at = now(),
+    seen0 = case when seat = 0 then now() else seen0 end, seen1 = case when seat = 1 then now() else seen1 end
+  where code = p_code returning * into r;
+  if (r.state#>>'{p,0,done}')::boolean and (r.state#>>'{p,1,done}')::boolean then
+    sc := wv_b_scores(r.game, r.state);
+    perform wv_b_finish(p_code, case when sc[1] < sc[2] then 0 when sc[2] < sc[1] then 1 end, 'played');
+  end if;
+  return wv_b_json(pid, p_code);
+end $$;
+
 -- Solitaire: saves a player's whole line of moves so far, like wv_sort_play. p_stop ends their game where it stands.
 -- The match is over when both have cleared the board or stopped, or as soon as one has more cards home than a rival who stopped.
 -- More cards home wins; level on cards, fewer moves wins.
@@ -1119,7 +1210,7 @@ begin
   return jsonb_build_object(
     'open', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
-        select r.code, r.game, p.name as rival, case when r.game = 'sort' then not (r.state#>>array['p', case when r.p0 = pid then '0' else '1' end, 'done'])::boolean
+        select r.code, r.game, p.name as rival, case when r.game in ('sort', 'hue') then not (r.state#>>array['p', case when r.p0 = pid then '0' else '1' end, 'done'])::boolean
           when r.game = 'sol' then not ((r.state#>>array['p', case when r.p0 = pid then '0' else '1' end, 'done'])::boolean or (r.state#>>array['p', case when r.p0 = pid then '0' else '1' end, 'stop'])::boolean)
           when r.game = 'crib' and r.state->>'phase' = 'discard' then not (r.state->'disc'->>(case when r.p0 = pid then 0 else 1 end))::boolean
           else r.turn = (case when r.p0 = pid then 0 else 1 end) end as my_turn, r.updated_at as at
@@ -1157,6 +1248,7 @@ begin
     'sort', wv_b_totals(pid, 'sort'),
     'crib', wv_b_totals(pid, 'crib'),
     'sol', wv_b_totals(pid, 'sol'),
+    'hue', wv_b_totals(pid, 'hue'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,
@@ -1175,11 +1267,11 @@ end $$;
 -- Only the public API is callable from the browser.
 revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_checkers_can(text,int,int), public.wv_checkers_apply(jsonb,int,jsonb),
   public.wv_chess_hit(text,int,boolean), public.wv_chess_shift(text,int,int,int), public.wv_chess_moves(text,text,int,boolean,int,boolean), public.wv_chess_apply(jsonb,int,jsonb),
-  public.wv_shuffle(text), public.wv_tiles_init(), public.wv_sort_init(), public.wv_sort_run(text,jsonb), public.wv_sol_init(), public.wv_sol_run(int[],jsonb),
+  public.wv_shuffle(text), public.wv_tiles_init(), public.wv_sort_init(), public.wv_sort_run(text,jsonb), public.wv_sol_init(), public.wv_sol_run(int[],jsonb), public.wv_hue_init(), public.wv_hue_run(int[],text,jsonb),
   public.wv_ints(jsonb), public.wv_crib_deal(), public.wv_crib_init(), public.wv_crib_peg(int[]), public.wv_crib_show(int[],int,boolean), public.wv_crib_apply(jsonb,int,int,int,jsonb),
   public.wv_tiles_apply(jsonb,int,jsonb), public.wv_b_view(text,jsonb,int,boolean), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),
   public.wv_b_json(uuid,text), public.wv_b_finish(text,int,text) from public, anon, authenticated;
 grant execute on function public.wv_b_create(uuid,text), public.wv_b_join(uuid,text), public.wv_b_state(uuid,text),
-  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_sort_play(uuid,text,int,int,jsonb), public.wv_sol_play(uuid,text,int,int,jsonb,boolean), public.wv_crib_play(uuid,text,int,int,int,jsonb), public.wv_crib_option(uuid,text,int,boolean), public.wv_b_draw(uuid,text,int,int,boolean), public.wv_b_next(uuid,text,int),
+  public.wv_b_move(uuid,text,int,int,jsonb), public.wv_b_resign(uuid,text,int), public.wv_sort_play(uuid,text,int,int,jsonb), public.wv_sol_play(uuid,text,int,int,jsonb,boolean), public.wv_hue_play(uuid,text,int,int,jsonb), public.wv_crib_play(uuid,text,int,int,int,jsonb), public.wv_crib_option(uuid,text,int,boolean), public.wv_b_draw(uuid,text,int,int,boolean), public.wv_b_next(uuid,text,int),
   public.wv_find_room(text), public.wv_lobby(uuid), public.wv_profile(uuid) to anon, authenticated;
