@@ -17,6 +17,7 @@ A small library of head-to-head games. Pick one, send a link, keep score across 
 | `crib/` | Cribbage, two players, six cards, first to 121 |
 | `sol/` | Solitaire (Klondike), the same deal for both players |
 | `hue/` | Gradient, a color-blend puzzle solved by swapping tiles |
+| `last/` | Last Card, a card game of matching colors and symbols |
 | `stats/` | Overall, per-rival and per-game records |
 | `shared/` | Catalog, player identity, settings, sound, common styles |
 | `db/` | Database tables and functions (`words.sql`, then `boards.sql`) |

@@ -11,4 +11,5 @@ window.VS_GAMES = [
   { id: 'crib', name: 'Cribbage', path: 'crib/', blurb: 'Fifteens, pairs and runs. Peg your way to 121 before your rival.', meta: ['2 players', 'Live or come back later'] },
   { id: 'sol', name: 'Solitaire', path: 'sol/', blurb: 'One deal, two tables. Get more cards home than your rival.', meta: ['2 players', 'Live or come back later'] },
   { id: 'hue', name: 'Gradient', path: 'hue/', blurb: 'A scrambled blend of color. Put it back in fewer swaps than your rival.', meta: ['2 players', 'Live or come back later'] },
+  { id: 'last', name: 'Last Card', path: 'last/', blurb: 'Match the color or the symbol. Be first to empty your hand.', meta: ['2 players', 'Live or come back later'] },
 ];

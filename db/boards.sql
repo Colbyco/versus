@@ -230,6 +230,9 @@ returns jsonb language sql immutable set search_path to 'public' as $$
        else jsonb_build_object('k', p_state->'p'->i->'k', 'done', p_state->'p'->i->'done', 'stop', p_state->'p'->i->'stop') end order by i) from generate_series(0, 1) i))
     when p_game = 'crib' then (p_state - 'hands' - 'left' - 'crib' - 'cut' - 'series' - 'stat') || jsonb_build_object('mine', case when p_seat is not null then p_state->'hands'->p_seat end,
       'crib', case when p_state->>'phase' = 'count' then p_state->'crib' end)
+    when p_game = 'last' then (p_state - 'hands' - 'deck' - 'pile' - 'drawn') || jsonb_build_object('top', p_state->'pile'->-1, 'deck', jsonb_array_length(p_state->'deck'),
+      'pile', jsonb_array_length(p_state->'pile'), 'n', jsonb_build_array(jsonb_array_length(p_state->'hands'->0), jsonb_array_length(p_state->'hands'->1)),
+      'hand', case when p_seat is not null then p_state->'hands'->p_seat end, 'hands', case when p_finished then p_state->'hands' end)
     when p_game in ('checkers', 'chess') then p_state - 'seen' when p_game <> 'tiles' then p_state else (p_state - 'racks' - 'bag') || jsonb_build_object(
     'bag', length(p_state->>'bag'), 'held', jsonb_build_array(length(p_state->'racks'->>0), length(p_state->'racks'->>1)),
     'rack', case when p_seat is not null then p_state->'racks'->>p_seat end,
@@ -673,6 +676,90 @@ begin
     'done', (select bool_and(u = '' or (length(u) = 4 and rtrim(u, left(u, 1)) = '')) from unnest(t) u));
 end $$;
 
+-- ---------- rules: Last Card ----------
+-- A shedding game: play a card that matches the top of the pile by color or by symbol, and be first to empty your hand.
+-- A card is two characters: a color a/b/c/d and a symbol 0-9, s (skip), v (reverse), d (draw two); ww is a wild and w4 a wild draw four.
+-- state: hands (one list per seat), deck (draw pile, first is next), pile (played cards, last is on top), col (the color to match),
+-- drew (the player to move has drawn this turn and may only play that card, the last in the hand, or keep it), idle (passes in a row with nothing to draw),
+-- drawn (cards each seat has picked up). With two players a skip and a reverse both give the same player another turn, and so do the draw cards.
+-- Moves: {"p": card} or {"p": "ww", "c": color} to play, {"d": 1} to draw, {"k": 1} to keep the drawn card.
+-- The moves list records {s, p, c, g} (g: cards the rival had to pick up), {s, d, k} (k: it did not fit, so the turn passed) and {s, k}.
+create or replace function public.wv_texts(p jsonb)
+returns text[] language sql immutable set search_path to 'public' as $$
+  select coalesce(array_agg(v order by i), '{}') from jsonb_array_elements_text(p) with ordinality o(v, i)
+$$;
+create or replace function public.wv_last_init()
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
+declare deck text[]; at int;
+begin
+  select array_agg(c order by random()) into deck from (
+    select k || x as c from unnest(array['a','b','c','d']) k, unnest(array['0','1','2','3','4','5','6','7','8','9','1','2','3','4','5','6','7','8','9','s','s','v','v','d','d']) x
+    union all select w from unnest(array['ww','w4']) w, generate_series(1, 4)) q;
+  select min(i) into at from generate_series(15, 108) i where deck[i] ~ '^[abcd][0-9]$';   -- the first card turned over is always a number
+  return jsonb_build_object('hands', jsonb_build_array(to_jsonb(deck[1:7]), to_jsonb(deck[8:14])), 'deck', to_jsonb(deck[15:at - 1] || deck[at + 1:108]),
+    'pile', jsonb_build_array(deck[at]), 'col', left(deck[at], 1), 'drew', false, 'idle', 0, 'drawn', '[0,0]'::jsonb);
+end $$;
+create or replace function public.wv_last_apply(p_state jsonb, p_seat int, p_move jsonb)
+returns jsonb language plpgsql volatile set search_path to 'public' as $$
+declare mine text[] := wv_texts(p_state->'hands'->p_seat); theirs text[] := wv_texts(p_state->'hands'->(1 - p_seat));
+  deck text[] := wv_texts(p_state->'deck'); pile text[] := wv_texts(p_state->'pile'); col text := p_state->>'col';
+  drew boolean := (p_state->>'drew')::boolean; idle int := (p_state->>'idle')::int; drawn int[] := wv_ints(p_state->'drawn');
+  top text := pile[cardinality(pile)]; card text; at int; nxt int := 1 - p_seat; rec jsonb; over boolean := false;
+  give int := 0; self boolean := false; got int := 0; fits boolean; hands jsonb;
+begin
+  if jsonb_typeof(p_move) is distinct from 'object' then raise exception 'bad move'; end if;
+  if p_move ? 'p' then
+    card := p_move->>'p';
+    if jsonb_typeof(p_move->'p') <> 'string' or card !~ '^([abcd][0-9svd]|ww|w4)$' then raise exception 'bad move'; end if;
+    at := case when drew then case when mine[cardinality(mine)] = card then cardinality(mine) end else array_position(mine, card) end;
+    if at is null then raise exception 'bad move'; end if;
+    if not (left(card, 1) = 'w' or left(card, 1) = col or (left(top, 1) <> 'w' and right(card, 1) = right(top, 1))) then raise exception 'That card does not fit'; end if;
+    if left(card, 1) = 'w' then
+      if jsonb_typeof(p_move->'c') is distinct from 'string' or p_move->>'c' !~ '^[abcd]$' then raise exception 'bad move'; end if;
+      col := p_move->>'c';
+    else col := left(card, 1);
+    end if;
+    mine := mine[1:at - 1] || mine[at + 1:cardinality(mine)]; pile := pile || card; top := card; idle := 0; drew := false;
+    if card = 'w4' then give := 4; nxt := p_seat;
+    elsif left(card, 1) <> 'w' and right(card, 1) = 'd' then give := 2; nxt := p_seat;
+    elsif left(card, 1) <> 'w' and right(card, 1) in ('s', 'v') then nxt := p_seat;
+    end if;
+  elsif p_move ? 'd' then
+    if drew then raise exception 'bad move'; end if;
+    if cardinality(deck) = 0 and cardinality(pile) < 2 then raise exception 'Nothing left to draw'; end if;
+    give := 1; self := true;
+  elsif p_move ? 'k' then
+    if drew then drew := false;
+    elsif cardinality(deck) = 0 and cardinality(pile) < 2 then idle := idle + 1;
+    else raise exception 'bad move';
+    end if;
+    rec := jsonb_build_object('s', p_seat, 'k', 1);
+  else raise exception 'bad move';
+  end if;
+  for i in 1..give loop
+    if cardinality(deck) = 0 then   -- the pile, all but its top card, is shuffled into a new deck
+      exit when cardinality(pile) < 2;
+      select array_agg(c order by random()) into deck from unnest(pile[1:cardinality(pile) - 1]) c; pile := array[top];
+    end if;
+    if self then mine := mine || deck[1]; else theirs := theirs || deck[1]; end if;
+    deck := deck[2:cardinality(deck)]; got := got + 1;
+  end loop;
+  if self then
+    drawn[p_seat + 1] := drawn[p_seat + 1] + got; card := mine[cardinality(mine)];
+    fits := left(card, 1) = 'w' or left(card, 1) = col or (left(top, 1) <> 'w' and right(card, 1) = right(top, 1));
+    if fits then drew := true; nxt := p_seat; end if;
+    rec := jsonb_build_object('s', p_seat, 'd', 1) || case when fits then '{}'::jsonb else '{"k":1}'::jsonb end;
+  elsif card is not null then
+    drawn[2 - p_seat] := drawn[2 - p_seat] + got;
+    rec := jsonb_build_object('s', p_seat, 'p', card) || case when left(card, 1) = 'w' then jsonb_build_object('c', col) else '{}'::jsonb end
+      || case when give > 0 then jsonb_build_object('g', got) else '{}'::jsonb end;
+  end if;
+  over := cardinality(mine) = 0 or idle >= 2;
+  hands := case p_seat when 0 then jsonb_build_array(to_jsonb(mine), to_jsonb(theirs)) else jsonb_build_array(to_jsonb(theirs), to_jsonb(mine)) end;
+  return jsonb_build_object('turn', nxt, 'over', over, 'move', rec, 'state', jsonb_build_object('hands', hands, 'deck', to_jsonb(deck), 'pile', to_jsonb(pile),
+    'col', col, 'drew', drew, 'idle', idle, 'drawn', to_jsonb(drawn)));
+end $$;
+
 -- ---------- rules: Gradient ----------
 -- A 6 by 8 board of tiles that blend between four corner colors, scrambled. Both players put the same board back in order at once; fewest swaps wins,
 -- so like Color Sort it has no turns and its own save function, wv_hue_play. state.c is the corner colors (top left, top right, bottom left, bottom right),
@@ -813,6 +900,7 @@ begin
   elsif p_game = 'sort' then return wv_sort_init();
   elsif p_game = 'sol' then return wv_sol_init();
   elsif p_game = 'hue' then return wv_hue_init();
+  elsif p_game = 'last' then return wv_last_init();
   elsif p_game = 'crib' then return wv_crib_init();
   end if;
   raise exception 'unknown game';
@@ -823,6 +911,7 @@ begin
   if p_game = 'checkers' then return wv_checkers_apply(p_state, p_seat, p_move); end if;
   if p_game = 'chess' then return wv_chess_apply(p_state, p_seat, p_move); end if;
   if p_game = 'tiles' then return wv_tiles_apply(p_state, p_seat, p_move); end if;
+  if p_game = 'last' then return wv_last_apply(p_state, p_seat, p_move); end if;
   if p_game in ('mancala', 'four') then
     if jsonb_typeof(p_move) is distinct from 'number' or p_move::text !~ '^\d{1,2}$' then raise exception 'bad move'; end if;
     if p_game = 'four' then return wv_four_apply(p_state, p_seat, p_move::text::int); end if;
@@ -842,6 +931,7 @@ returns int[] language sql immutable set search_path to 'public' as $$
     when 'crib' then array[(p_state#>>'{scores,0}')::int, (p_state#>>'{scores,1}')::int]
     when 'sol' then array[(p_state#>>'{p,0,k}')::int, (p_state#>>'{p,1,k}')::int]
     when 'hue' then array[(p_state#>>'{p,0,n}')::int, (p_state#>>'{p,1,n}')::int]
+    when 'last' then array[jsonb_array_length(p_state#>'{hands,1}'), jsonb_array_length(p_state#>'{hands,0}')]   -- what the other player was left holding
     else array[0,0] end
 $$;
 create or replace function public.wv_b_detail(p_game text, p_state jsonb, p_seat int)
@@ -857,6 +947,7 @@ returns jsonb language sql immutable set search_path to 'public' as $$
     when 'tiles' then jsonb_build_object('best', p_state->'best'->p_seat, 'sweeps', p_state->'sweeps'->p_seat)
     when 'sort' then jsonb_build_object('par', p_state->'par', 'solved', p_state->'p'->p_seat->'done')
     when 'hue' then jsonb_build_object('par', p_state->'par', 'solved', p_state->'p'->p_seat->'done')
+    when 'last' then jsonb_build_object('left', jsonb_array_length(p_state->'hands'->p_seat), 'drawn', p_state->'drawn'->p_seat)
     when 'sol' then jsonb_build_object('moves', jsonb_array_length(p_state->'p'->p_seat->'m'), 'cleared', p_state->'p'->p_seat->'done')
     when 'crib' then (p_state->'stat'->p_seat) || jsonb_build_object('deals', p_state->'hand', 'skunk', (p_state->'scores'->>(1 - p_seat))::int < 91)
     else '{}'::jsonb end
@@ -911,6 +1002,10 @@ returns jsonb language sql stable security definer set search_path to 'public' a
       'avg', round(avg(score) filter (where (detail->>'solved')::boolean), 1), 'best', min(score) filter (where (detail->>'solved')::boolean),
       'over', round(avg(score - (detail->>'par')::int) filter (where (detail->>'solved')::boolean), 1),
       'perfect', count(*) filter (where (detail->>'solved')::boolean and score = (detail->>'par')::int))
+    when 'last' then jsonb_build_object(
+      'avg', round(avg(score) filter (where outcome = 'w' and detail->>'ended' = 'played'), 1), 'best', max(score) filter (where outcome = 'w' and detail->>'ended' = 'played'),
+      'drawn', round(avg((detail->>'drawn')::int) filter (where detail->>'ended' = 'played'), 1),
+      'clean', count(*) filter (where outcome = 'w' and detail->>'ended' = 'played' and (detail->>'drawn')::int = 0))
     when 'sol' then jsonb_build_object(
       'cleared', count(*) filter (where (detail->>'cleared')::boolean), 'avg', round(avg(score) filter (where detail->>'ended' = 'played'), 1),
       'best', min((detail->>'moves')::int) filter (where (detail->>'cleared')::boolean))
@@ -1249,6 +1344,7 @@ begin
     'crib', wv_b_totals(pid, 'crib'),
     'sol', wv_b_totals(pid, 'sol'),
     'hue', wv_b_totals(pid, 'hue'),
+    'last', wv_b_totals(pid, 'last'),
     'recent', coalesce((select jsonb_agg(to_jsonb(q) order by q.at desc) from (
       select * from (
         select 'words' as game, p.name as rival,
@@ -1267,7 +1363,7 @@ end $$;
 -- Only the public API is callable from the browser.
 revoke execute on function public.wv_mancala_apply(jsonb,int,int), public.wv_four_apply(jsonb,int,int), public.wv_checkers_can(text,int,int), public.wv_checkers_apply(jsonb,int,jsonb),
   public.wv_chess_hit(text,int,boolean), public.wv_chess_shift(text,int,int,int), public.wv_chess_moves(text,text,int,boolean,int,boolean), public.wv_chess_apply(jsonb,int,jsonb),
-  public.wv_shuffle(text), public.wv_tiles_init(), public.wv_sort_init(), public.wv_sort_run(text,jsonb), public.wv_sol_init(), public.wv_sol_run(int[],jsonb), public.wv_hue_init(), public.wv_hue_run(int[],text,jsonb),
+  public.wv_shuffle(text), public.wv_tiles_init(), public.wv_sort_init(), public.wv_sort_run(text,jsonb), public.wv_sol_init(), public.wv_sol_run(int[],jsonb), public.wv_hue_init(), public.wv_hue_run(int[],text,jsonb), public.wv_texts(jsonb), public.wv_last_init(), public.wv_last_apply(jsonb,int,jsonb),
   public.wv_ints(jsonb), public.wv_crib_deal(), public.wv_crib_init(), public.wv_crib_peg(int[]), public.wv_crib_show(int[],int,boolean), public.wv_crib_apply(jsonb,int,int,int,jsonb),
   public.wv_tiles_apply(jsonb,int,jsonb), public.wv_b_view(text,jsonb,int,boolean), public.wv_b_init(text), public.wv_b_apply(text,jsonb,int,jsonb),
   public.wv_b_scores(text,jsonb), public.wv_b_detail(text,jsonb,int), public.wv_record(uuid), public.wv_b_totals(uuid,text),

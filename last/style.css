@@ -1,0 +1,48 @@
+/* Card sizes follow --cw, the width of a card. Each color also has a shape (.pip), so color is never the only cue. */
+#table{--cw:clamp(46px,12.5vw,66px);width:min(100%,560px);margin:0 auto;display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px 10px 16px;border-radius:20px;
+  background:radial-gradient(120% 90% at 50% 40%,#262848,#191a2c);border:1px solid #33365c;user-select:none;-webkit-user-select:none;touch-action:manipulation}
+.card{position:relative;flex:none;width:var(--cw);height:calc(var(--cw)*1.42);border-radius:calc(var(--cw)*.17);border:0;padding:0;display:grid;place-items:center;color:#fff;font:inherit;
+  background:var(--k,#444);box-shadow:inset 0 0 0 calc(var(--cw)*.055) #ffffff2b,0 2px 6px #0007;cursor:default}
+.card b{font-size:calc(var(--cw)*.62);font-weight:800;line-height:1;text-shadow:0 2px 0 #0003}
+.card .pip{position:absolute;left:9%;top:5%;font-style:normal;font-size:calc(var(--cw)*.23);line-height:1;opacity:.9}
+.card .pip.r{left:auto;top:auto;right:9%;bottom:5%;rotate:180deg}
+.ka{--k:#e8505f}.kb{--k:#d9982b}.kc{--k:#1fa58c}.kd{--k:#7362f2}
+.card.w{background:conic-gradient(from 45deg,#e8505f 0 25%,#d9982b 0 50%,#1fa58c 0 75%,#7362f2 0);}
+.card.w b{background:#15162a;border-radius:50%;width:74%;aspect-ratio:1;display:grid;place-items:center;font-size:calc(var(--cw)*.4)}
+.card.back{background:repeating-linear-gradient(45deg,#2f3160 0 6px,#3a3d75 6px 12px);box-shadow:inset 0 0 0 calc(var(--cw)*.055) #8f93e04d,0 2px 6px #0007}
+.card.none{background:none;box-shadow:inset 0 0 0 2px #ffffff22}
+button.card{transition:translate .14s,opacity .14s,filter .14s}
+#hand button.card:not(.can){filter:saturate(.55) brightness(.62)}
+#hand button.card.can{cursor:pointer;translate:0 calc(var(--cw)*-.16)}
+#hand button.card.can:hover{translate:0 calc(var(--cw)*-.26)}
+#hand button.card.new{outline:3px solid #fff;outline-offset:2px}
+#hand button.card.held{translate:0 calc(var(--cw)*-.32);outline:3px solid #fff;outline-offset:2px;filter:none}
+.card:focus-visible{outline:3px solid #fff;outline-offset:2px;z-index:5}
+.card.no{animation:no .28s}.card.in{animation:in .32s ease-out}
+@keyframes no{25%{translate:-5px 0}75%{translate:5px 0}}
+@keyframes in{from{opacity:0;scale:.6;translate:0 -30px}}
+
+/* a hand of n cards never grows wider than the table: the overlap deepens instead */
+.fan,.hand{display:flex;justify-content:center;max-width:100%}
+.fan{--n:7;height:calc(var(--cw)*.86)}.fan .card{--cw:inherit;scale:.6;transform-origin:top center;margin:0 calc(max(var(--cw)*-.36,(100% - var(--n)*var(--cw))/(var(--n)*2)))}
+.fan .card{margin:0 calc(var(--cw)*-.3)}
+#them{width:100%;display:flex;justify-content:center;overflow:hidden;min-height:calc(var(--cw)*.86)}
+.hand{flex-wrap:wrap;row-gap:calc(var(--cw)*.2);padding:calc(var(--cw)*.3) calc(var(--cw)*.2) 0}
+.hand>button.card{margin:0 calc(var(--cw)*-.13)}
+#hand{width:100%;min-height:calc(var(--cw)*1.8);display:flex;justify-content:center}
+#hand .fan{height:calc(var(--cw)*.86);margin-top:calc(var(--cw)*.3)}
+
+#mid{display:flex;align-items:center;justify-content:center;gap:calc(var(--cw)*.3)}
+.deck.can{cursor:pointer;outline:2px dashed #b9afff;outline-offset:3px}
+.deck b{font-size:calc(var(--cw)*.3);background:#15162acc;border-radius:99px;padding:2px 8px}
+.chip{min-width:calc(var(--cw)*1.5);display:flex;align-items:center;gap:6px;justify-content:center;padding:6px 12px;border-radius:99px;background:var(--k,#0000);font-weight:800;font-size:13px;color:#fff}
+.chip .pip{font-style:normal}
+#say{min-height:20px;font-size:14px;color:#c9c9e6;text-align:center;padding:0 6px}
+#acts{display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center;min-height:40px}
+#acts .ask{font-size:14px;color:#c9c9e6}#acts .btn{padding:8px 14px}
+#acts .pick{background:var(--k);border-color:#ffffff40;color:#fff}
+
+.plays p{display:flex;align-items:center;gap:8px;margin:0 0 6px;font-size:13px;color:#c9c9e6}
+.plays .card{--cw:22px;box-shadow:none}.plays .card .pip{display:none}.plays .card.w b{font-size:9px}
+#center{width:min(100%,620px);margin:0 auto}
+@media (prefers-reduced-motion:reduce){.card.no,.card.in{animation:none}button.card{transition:none}}
