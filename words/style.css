@@ -171,6 +171,7 @@ details .joinrow{margin-top:8px}.small{margin:8px 0 0}
   #opps{display:flex;gap:10px;overflow-x:auto;justify-content:safe center}
   #opps .opp,#opps .lonely{margin:0;flex:none;padding:10px}
   .mini{grid-template-columns:repeat(5,14px);gap:2px}.mini i{width:14px;height:14px;border-radius:3px;font-size:0}
+  .opp.open .mini{grid-template-columns:repeat(5,22px);gap:3px}.opp.open .mini i{width:22px;height:22px;border-radius:5px;font-size:11px}
   #center{order:2}
   #record{order:3;display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px;max-width:560px;margin:0 auto;width:100%}
   .panel{margin:0}

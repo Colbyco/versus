@@ -191,6 +191,7 @@ function renderOpps(anim) {
     card.classList.toggle('off', !p.online);
     card.querySelector('.name').textContent = p.name;
     const n = cnt(p), shown = p.guesses.length, open = s.finished || isDone(meOf(s));
+    card.classList.toggle('open', open); // letters are visible to us: small screens enlarge the board so they can be read
     card.querySelector('.st').textContent = p.solved ? `Solved in ${shown}` : n >= 6 && open ? 'Out of guesses' : !p.online ? 'Away' : s.finished ? 'Sat this one out'
       : n > shown ? `Guess ${n} locked in` : n ? `${n} of 6 played` : 'Thinking…';
     const cells = card.querySelector('.mini').children, live = open ? liveText(p, s.round) : '';
